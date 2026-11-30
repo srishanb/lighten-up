@@ -121,7 +121,7 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
   const me = options.peerId ?? `${role}-${randomId()}`;
   const clock = createSharedClock(role, now);
   const remoteCandle = createRemoteCandle(config, options.gravityY);
-  const events = createReliableEvents(`${me}:`, config.resendMs, config.giveUpMs);
+  const events = createReliableEvents(`${me}:`, config.resendMs, config.giveUpMs, config.resendBytesPerSecond);
   let status: SessionStatus = 'waiting';
   let refused: RefuseReason | null = null;
   let world: WorldOptions | null = options.world ?? null;

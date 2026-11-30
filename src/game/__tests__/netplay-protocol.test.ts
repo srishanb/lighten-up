@@ -129,7 +129,8 @@ describe('handshake', () => {
     run(NETPLAY_CONFIG.resendMs * 3);
     expect(host.stats().pendingEvents).toBe(1);
     link.setConditions({ loss01: 0 });
-    run(NETPLAY_CONFIG.resendMs * 3);
+    // Copies back off (120, 240, 480 ms... up to a second apart, QA round 2): the next one comes within a second.
+    run(1100);
     expect(host.stats().pendingEvents).toBe(0);
     expect(guest.takeEvents().map((event) => event.event)).toEqual([{ kind: 'run_reset', run: 1 }]);
   });
