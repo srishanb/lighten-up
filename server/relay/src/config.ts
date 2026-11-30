@@ -55,8 +55,10 @@ export interface RelayConfig {
 
 /** Bytes the network adds to each frame the relay sends (WebSocket header, TLS record, TCP/IP), counted in the budget. */
 export const WIRE_OVERHEAD_BYTES = 80;
-/** Bytes counted for each answer to an upgrade request (the 101, 403, 404 or 503 response and its headers). */
+/** Bytes counted for each answer to an upgrade request (the 101, 403, 404, 429 or 503 response and its headers). */
 export const UPGRADE_ANSWER_BYTES = 300;
+/** Bytes counted for each plain HTTP answer (`/health` or a 404, headers included; a real one is about 130). */
+export const HTTP_ANSWER_BYTES = 300;
 
 /** The deployed game's pages: the Vercel preview of the game-only branch and the owner's domain. */
 export const DEFAULT_ORIGINS = ['https://lighten-up-git-game-only-srishan.vercel.app', 'https://lightenup.srishan.work'];
@@ -71,7 +73,7 @@ export const DEFAULT_CONFIG: RelayConfig = {
   messageBurst: 120, // a reconnect flushes up to 64 queued messages and resends events at once
   bytesPerSecond: 16 * 1024, // honest play: about 4 to 6 KB/s, so about 3x headroom
   byteBurst: 192 * 1024, // two copies of the largest message the parser accepts
-  egressBytesPerSecond: 256 * 1024, // ten pairs of honest play: about 110 KB/s with overhead, so over 2x headroom
+  egressBytesPerSecond: 256 * 1024, // ten pairs of honest play: about 94 KB/s with overhead (QA, measured), so over 2x headroom
   egressBurst: 2 * 1024 * 1024, // after a relay restart all twenty players resend a large sync at once
   idleMs: 5 * 60_000, // a page left in a background tab stops sending; it reconnects when it comes back
   helloTimeoutMs: 10_000,

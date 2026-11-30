@@ -48,16 +48,20 @@ leaves (that tail is our reading of the two quotes: **unverified** on a real bil
 | Memory | 450,000 GiB-seconds: 500 hours at 256 MiB | $0.000002 per GiB-second: $0.002 an hour at 256 MiB |
 | Outbound data (Premium Tier) | 1 GiB to North America | $0.12 per GiB to North America or Europe (1 GiB to 1 TiB); the dearest destination on the same table is $0.23 (China) |
 
-**Honest play** (measured with QA's two-game probe at 60 fps, protocol 4): the relay sends a pair about 5.8 KB a
-second of messages, about 8.7 KB with the network's own headers. **1 GiB is about 34 hours of two people playing**;
-an hour of one pair costs about $0.065 of CPU and $0.004 of data once past the free allowance.
+**Honest play** (measured by QA through a real relay at 60 fps, protocol 4, at the operating system's socket writes):
+the relay sends a pair about 6.4 KB a second, about 9.4 KB counting 80 bytes of network headers per message.
+**1 GiB is about 32 hours of two people playing**; an hour of one pair costs about $0.065 of CPU and $0.004 of data
+once past the free allowance.
 
-**The worst case, and why it is bounded.** The relay has one budget for everything it sends, all players together:
-`RELAY_EGRESS_BYTES_PER_SECOND`, by default 256 KiB a second, plus a one-off burst of 2 MiB. It counts 80 bytes of
-network headers with every frame, so the budget covers what goes on the wire. When it is spent it drops game
-messages (states come again 20 times a second, and the game resends what must arrive), and it does not even answer
-new connections; it never closes an honest player for it. Ten pairs of honest play use about 90 KB a second, under a
-third of the budget. So whatever anyone does, the relay sends at most:
+**The worst case, and what it covers.** The relay process has one budget for every byte it writes, all players and
+every kind of answer together: game messages, its own messages, pings, the answers to WebSocket upgrades, and the
+answers to plain web requests (`/health`, unknown paths); a malformed request gets no answer at all.
+`RELAY_EGRESS_BYTES_PER_SECOND` is 256 KiB a second by default, plus a one-off burst of 2 MiB, and the relay counts
+80 bytes of network headers with every frame. When it is spent it drops game messages (states come again many times a
+second, and the game resends what must arrive) and does not answer new connections or requests; it never closes an
+honest player for it. Ten pairs of honest play use about 94 KB a second, about a third of the budget. So what the
+relay process sends, whatever its clients do, is at most (measured at the operating system's socket writes by QA and
+by the tests):
 
 | | Per hour | Per day |
 |---|---|---|
@@ -67,13 +71,15 @@ third of the budget. So whatever anyone does, the relay sends at most:
 | The instance running all the time (1 vCPU, 256 MiB) | $0.067 | $1.60 |
 | **Total, before the free allowance** | **$0.17 to $0.27** | **$4.13 to $6.45** |
 
-This is the most someone who sets out to cost you money can do, faking the page's origin with a script, for as long
-as the relay is up: about $6.45 a day, about $194 in a 30-day month at the dearest data price. The relay prints these
-numbers in its log when it starts. A budget alert (below) only sends you an email; it does not stop anything.
-**Deleting the service (below) stops it.** Lower `RELAY_EGRESS_BYTES_PER_SECOND` to lower the worst case (honest
-play needs about 9 KB a second per pair). Not counted by the relay, because Google's front end sends them before the
-relay sees a connection: the TLS handshake of each connection attempt (a few KB each). How Google bills those is
-**unverified**.
+This bounds what the relay itself sends: about $6.45 a day, about $194 in a 30-day month at the dearest data price,
+for as long as the relay is up, whatever a script that fakes the page's origin does. It is **not a bound on your
+whole bill.** Google's front end sends some bytes itself, before or instead of the relay, which the relay never sees
+and cannot count: the TLS handshake of every connection attempt (a server hello with its certificate chain is
+typically 3 to 6 KB, so a client making 1,000 attempts a second could cause about 3 to 6 MB a second), and answers
+Google gives on its own, such as 429 or 503 when the one instance is saturated. Whether and how Google bills those
+bytes is **unverified**. The relay prints its own numbers in its log when it starts. A budget alert (below) only
+sends you an email; it does not stop anything. **Deleting the service (below) stops all of it.** Lower
+`RELAY_EGRESS_BYTES_PER_SECOND` to lower the relay's part (honest play needs about 9.4 KB a second per pair).
 
 ## Steps in Cloud Shell
 
@@ -202,8 +208,22 @@ server. Still trying…". Two windows on one computer still work with `&local=1`
   second, so a long climb carries on (the status line may say "Connection lost. Reconnecting…" for a moment).
 - A new deploy, or Cloud Run moving the instance, ends every room; both games reconnect under new ids and know each
   other again by the token in their handshake, so they carry on as the same two players.
+- A tab keeps its seat (id and secret key) in the browser's session storage for as long as it is open, so a reload
+  comes back as the same seat; any number of quick reloads never fills the room.
 - If the host reloads its page or reopens its link, the guest finds it again by itself (the host's address keeps the
   room and the climb). A guest whose link names a room nobody hosts is told so.
+- The per-address cap trusts the last `X-Forwarded-For` entry. On a plain `run.app` address that is what Google's
+  front end adds (a community report; no official page found). Behind a Google load balancer the last entry would be
+  the balancer, the same for everyone, so 4 players in all would get in: then set `RELAY_MAX_CONNECTIONS_PER_ADDRESS`
+  to the connection cap. Run without Google's front end (Docker on your own machine), any client can write that header
+  and choose its address: use `RELAY_CLIENT_ADDRESS=socket` there.
+- A fifth page from one address (five friends behind one router, or a reload storm) is refused at the upgrade; the
+  browser cannot tell why, so that player sees "Cannot reach the game server. Still trying…" and gets in a few seconds
+  after another page from the same address closes. A dead connection can hold its place for up to 40 s (two
+  heartbeats).
+- Availability is not promised: a few addresses opening and closing connections can fill all 10 rooms and spend the
+  budget, and honest newcomers then get "The game server is busy" or no answer. The cost stays bounded as above; only
+  deleting the service, or lowering the limits, stops someone determined.
 
 ## What is still unverified
 

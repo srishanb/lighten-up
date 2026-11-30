@@ -32,6 +32,8 @@ export const CLOSE = {
   idle: 4006,
   /** More messages or bytes per second than the limits allow. */
   tooFast: 4008,
+  /** Another connection presented this seat's key (a reload or a copied tab): this one gives the seat up. */
+  replaced: 4009,
 } as const;
 
 /** Room codes: letters, digits, `-` and `_`, 1 to 32 characters, the same rule as the game (which makes 6 from an unambiguous alphabet). */

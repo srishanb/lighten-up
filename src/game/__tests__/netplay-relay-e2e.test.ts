@@ -18,7 +18,9 @@ import { GAME_CONFIG } from '../../config/game.config';
 import { NETPLAY_CONFIG } from '../../config/netplay.config';
 import { envelope, PROTOCOL_VERSION } from '../netplay/protocol';
 import type { Transport } from '../netplay/transport';
-import { createWebSocketTransport } from '../netplay/websocket-transport';
+import { createWebSocketTransport, type Seat, type SeatStore } from '../netplay/websocket-transport';
+import { createNetplaySession } from '../netplay/session';
+import type { BodyState } from '../netplay/protocol';
 import type { PlatformBox, PlayerInput } from '../player/types';
 import { headId } from '../player/versus';
 import { createSim, FRAME_MS, IDLE, type Sim } from './netplay-sim';
@@ -87,8 +89,8 @@ beforeAll(async () => {
 }, 15_000);
 afterAll(async () => { for (const relay of [main, spoofRelay, restartRelay]) await relay?.stop(); });
 
-const transportTo = (port: number, room: string): Transport =>
-  createWebSocketTransport({ relayUrl: `ws://127.0.0.1:${port}`, room, config: NETPLAY_CONFIG });
+const transportTo = (port: number, room: string, seatStore?: SeatStore): Transport =>
+  createWebSocketTransport({ relayUrl: `ws://127.0.0.1:${port}`, room, config: NETPLAY_CONFIG, ...(seatStore ? { seatStore } : {}) });
 
 /** A pair of games in a fresh room of `port`'s relay, connected and settled. */
 async function pairOn(port: number, start = { host: { x: 300, y: FLOOR_Y }, guest: { x: 700, y: FLOOR_Y } }) {
@@ -189,6 +191,32 @@ describe.skipIf(!ready).concurrent('two games through the real relay', () => {
     expect(back).toBe(true);
     sim.host.client.session.close(); sim.guest.client.session.close();
   }, 20_000);
+
+  it('a guest that reloads 10 times in 20 s (keeping its seat for the tab) is back and re-paired within seconds, never refused', async () => {
+    const room = `E2E${++roomCount}`;
+    const tab = { value: null as Seat | null };
+    const store: SeatStore = { load: () => tab.value, save: (seat) => { tab.value = seat; } };
+    const body: BodyState = { x: 100, y: 100, vx: 0, vy: 0, grounded: true, platformId: null, charging: false, charge01: 0, aim: 0, fuel01: 1, out: false, candleSeed: 1, run: 0 };
+    const common = { config: NETPLAY_CONFIG, gravityY: GAME_CONFIG.gravityY, now: () => performance.now(), build: 'b' };
+    const host = createNetplaySession({ ...common, role: 'host', transport: transportTo(main.port, room), look: { candleSeed: 1 }, world: { seed: 3, walls: false } });
+    let guestTransport = transportTo(main.port, room, store);
+    let guest = createNetplaySession({ ...common, role: 'guest', transport: guestTransport, look: { candleSeed: 2 } });
+    const frames = async (ms: number): Promise<void> => { const end = performance.now() + ms; while (performance.now() < end) { host.update(body); guest.update(body); await sleep(FRAME_MS); } };
+    const paired = async (ms: number): Promise<number> => { const t0 = performance.now(); while (performance.now() - t0 < ms) { if (host.status() === 'connected' && guest.status() === 'connected') return performance.now() - t0; await frames(50); } return Number.POSITIVE_INFINITY; };
+    expect(await paired(5000)).toBeLessThan(5000);
+    const firstId = guestTransport.selfId();
+    const troubles = new Set<string>();
+    for (let i = 0; i < 10; i++) {
+      if (i % 2 === 0) guest.close(); else guestTransport.close(); // half of them without a goodbye
+      guestTransport = transportTo(main.port, room, store);
+      guest = createNetplaySession({ ...common, role: 'guest', transport: guestTransport, look: { candleSeed: 2 } });
+      for (let t = 0; t < 2000; t += 100) { await frames(100); const trouble = guestTransport.trouble(); if (trouble) troubles.add(trouble); if (guest.status() === 'refused') troubles.add('refused'); }
+    }
+    expect(await paired(5000)).toBeLessThan(5000);
+    expect([...troubles]).toEqual([]);
+    expect(guestTransport.selfId()).toBe(firstId);
+    host.close(); guest.close();
+  }, 40_000);
 
   it('a third player is refused by the relay with "room full"', async () => {
     const { sim, room } = await pairOn(main.port);

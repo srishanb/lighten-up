@@ -31,6 +31,12 @@ export interface NetplayConfig {
   resendMs: number;
   /** ...and given up after this long (ms). */
   giveUpMs: number;
+  /**
+   * A large event is resent no faster than this many bytes a second (and given up only after three such gaps): half of
+   * what the relay lets one player send (16 KiB/s), so copies of a 65 KB `sync` on a slow link never get the sender
+   * closed. Small events (a few hundred bytes) still go every `resendMs`.
+   */
+  resendBytesPerSecond: number;
   /** A guest asks to join this often (ms) until the host answers. */
   joinEveryMs: number;
   /**
@@ -111,6 +117,7 @@ export const NETPLAY_CONFIG: NetplayConfig = {
   pingEveryMs: 1000,
   resendMs: 120,
   giveUpMs: 8000,
+  resendBytesPerSecond: 8 * 1024,
   joinEveryMs: 400,
   silentAfterMs: 4000,
   replaceSilentGuestMs: 1500, // 30 missed updates: a live guest is never replaced, a reloaded one waits a moment

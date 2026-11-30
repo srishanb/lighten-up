@@ -92,7 +92,7 @@ export function createRooms(config: Pick<RelayConfig, 'maxPlayers' | 'maxRooms' 
       if (returning) {
         seat = old;
         // Its old connection may not have noticed it is gone yet: the new one takes over.
-        if (seat.live && seat.live !== connection) seat.live.close(CLOSE.goingAway, 'replaced by a new connection');
+        if (seat.live && seat.live !== connection) seat.live.close(CLOSE.replaced, 'replaced by a new connection');
       } else {
         let id = newId();
         while (room.seats.has(id)) id = newId();
