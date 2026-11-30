@@ -37,10 +37,10 @@ export const netplayStatus: UiComponent = {
     copy.textContent = t('netplay.copyLink');
     copy.addEventListener('click', () => {
       link.select();
-      const done = (): void => { copy.textContent = t('netplay.copied'); };
-      // The clipboard needs a secure page (https or localhost); the selected text is the fallback.
+      // Copied: give the keys back to the game (the button would take Space; the box would keep the focus).
+      const done = (): void => { copy.textContent = t('netplay.copied'); link.blur(); };
+      // The clipboard needs a secure page (https or localhost); without it the link stays selected for Ctrl+C.
       void navigator.clipboard?.writeText(link.value).then(done, () => undefined);
-      // Give the keys back to the game (Space would press the button again).
       copy.blur();
     });
     share.append(link, copy);

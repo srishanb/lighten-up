@@ -114,6 +114,8 @@ const STOP_ASKING_MS = 10 * 60_000;
 /** The first few pings go out quickly so the clock is right within a second of meeting. */
 const QUICK_PINGS = 5;
 const QUICK_PING_MS = 150;
+/** States go when `1000 / sendHz` has passed, give or take this much (ms): about a tenth of a frame at 60 fps. */
+const SEND_SLACK_MS = 2;
 
 export function createNetplaySession(options: SessionOptions): NetplaySession {
   const { role, transport, config, now } = options;
@@ -316,7 +318,8 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
       // After a silence this side keeps sending its candle, so the other side can pick up again when it hears it.
       const silentLeft = status === 'left' && !leftByBye;
       if (status !== 'connected' && !silentLeft) return;
-      if (t - lastStateMs >= 1000 / config.sendHz && clock.synced()) {
+      // A little slack: at an exact 60 fps three frames add up to a hair under 50 ms, which made states go at 16.7 Hz.
+      if (t - lastStateMs >= 1000 / config.sendHz - SEND_SLACK_MS && clock.synced()) {
         lastStateMs = t;
         sentStates++;
         post(peer, { type: 'state', seq: ++seq, atMs: roundTimeForWire(Math.min(localAtMs ?? Number.POSITIVE_INFINITY, clock.nowMs())), body: roundBodyForWire(local) });
