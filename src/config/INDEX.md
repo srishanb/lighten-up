@@ -21,5 +21,6 @@ Every tunable number lives here. Search here before adding a constant. Lane owne
 | `LANDING_PUFF_CONFIG` | `landing-puff.config.ts` | Not in the Lanes table | Landing dust and snow particles. Renderer only. |
 | `LANTERN_FUEL_CONFIG`, `waxBenefit01` | `lantern-fuel.config.ts` | Not in the Lanes table (header: requested by Neil) | Candle fuel: full radius, burn times, wax refill. Does not alter movement or recovery. |
 | `STAGES_CONFIG` | `stages.config.ts` | Game presentation (header) | Stage preview, blend span and snow settings, in logical pixels and seconds. |
+| `BACKDROP_CONFIG`, `BackdropConfig`, `BackdropLayer`, `BackdropFlavour` | `backdrop.config.ts` | Not in the Lanes table | The generated backdrop: chunk size, the three depth layers (parallax, fog, scale, trunks, islands), forest flavours, sky colours. Decoration only. |
 | `WILDLIFE_CONFIG`, `WildlifeConfig`, `BirdClip` | `wildlife.config.ts` | Not in the Lanes table | Background life: birds, far flocks, fireflies, falling leaves, grass and far waterfalls. Decoration only. |
 | `WAX_CONFIG` | `wax.config.ts` | Not in the Lanes table | Optional wax rewards: growth cap, respawn delay, light bonus. |
