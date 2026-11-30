@@ -84,7 +84,7 @@ Cloud Shell is a terminal in your browser, already signed in and with `gcloud` i
    ```sh
    git clone https://github.com/srishanb/lighten-up.git
    cd lighten-up
-   git checkout claude/netplay-relay     # or main, once it is merged
+   git checkout game-only     # or main, once it is merged there
    ```
 
 8. Deploy:
