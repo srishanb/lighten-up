@@ -114,7 +114,7 @@ describe('coming back as the same player', () => {
     const b = await seated(relay.port(), 'SWAP');
     const b2 = await seated(relay.port(), 'SWAP', { id: b.id, key: b.key });
     assert.equal(b2.id, b.id);
-    assert.equal((await b.closed).code, CLOSE.goingAway);
+    assert.equal((await b.closed).code, CLOSE.replaced);
     await pause(50);
     assert.equal(a.heard.filter((m) => m.t === 'left').length, 0);
     assert.equal(relay.counts().players, 2);

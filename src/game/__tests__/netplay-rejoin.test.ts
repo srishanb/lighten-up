@@ -35,7 +35,15 @@ function harness() {
     return done() ? clock.t - start : Number.POSITIVE_INFINITY;
   };
   const close = (s: NetplaySession): void => { s.close(); sessions.delete(s); };
-  return { clock, room, host: () => add(host()), hostIn: (seed: number) => add(host({ seed, walls: false })), guest: () => add(guest()), run, until, close };
+  /** A page on a given relay seat (a reloaded tab that kept its seat): its end is returned so a test can drop it without a goodbye. */
+  const onSeat = (role: 'host' | 'guest', id: string) => {
+    const transport = room.end(id);
+    const session = add(role === 'host'
+      ? createNetplaySession({ ...common, role, transport, look: { candleSeed: 1 }, world: { seed: 9, walls: false } })
+      : createNetplaySession({ ...common, role, transport, look: { candleSeed: 2 } }));
+    return { session, drop: () => { transport.close(); sessions.delete(session); } };
+  };
+  return { clock, room, host: () => add(host()), hostIn: (seed: number) => add(host({ seed, walls: false })), guest: () => add(guest()), onSeat, run, until, close };
 }
 const both = (a: NetplaySession, b: NetplaySession) => () => a.status() === 'connected' && b.status() === 'connected';
 
@@ -98,6 +106,26 @@ describe('the host leaves and comes back (should-fix 4)', () => {
     expect(guest.otherWorld()).toBe(true);
     expect(netplayStatusKey(guest, guest.status(), 0, N)).toBe('netplay.otherWorld');
   });
+});
+
+describe('a reload that keeps its relay seat (QA round 2, should-fix 2)', () => {
+  for (const who of ['host', 'guest'] as const) {
+    it(`the ${who} reloads 10 times in 20 s on the same seat (some without a goodbye): re-paired within seconds, never refused`, () => {
+      const h = harness();
+      let page = h.onSeat(who, `${who}seat`);
+      const other = who === 'host' ? h.onSeat('guest', 'otherseat').session : h.onSeat('host', 'otherseat').session;
+      expect(h.until(both(page.session, other), 3000)).toBeLessThan(3000);
+      let refused = false;
+      for (let i = 0; i < 10; i++) {
+        if (i % 2 === 0) page.session.close(); else page.drop();
+        page = h.onSeat(who, `${who}seat`);
+        for (let t = 0; t < 2000; t += 100) { h.run(100); if (other.status() === 'refused' || page.session.status() === 'refused') refused = true; }
+      }
+      expect(refused).toBe(false);
+      expect(h.until(both(page.session, other), 5000)).toBeLessThan(5000);
+      expect(other.peerId()).toBe(`${who}seat`);
+    });
+  }
 });
 
 describe('a relay restart gives new ids: the two know each other by their tokens (should-fix 3, game side)', () => {

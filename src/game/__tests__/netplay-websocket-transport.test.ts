@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { NETPLAY_CONFIG } from '../../config/netplay.config';
 import { NETPLAY_CONFIG as N } from '../../config/netplay.config';
-import { createWebSocketTransport, relayRoomUrl, type SocketLike } from '../netplay/websocket-transport';
+import { createWebSocketTransport, relayRoomUrl, type Seat, type SeatStore, type SocketLike } from '../netplay/websocket-transport';
 
 class FakeSocket implements SocketLike {
   readyState = 0;
@@ -28,7 +28,7 @@ class FakeSocket implements SocketLike {
   messages(): Record<string, unknown>[] { return this.sent.map((s) => JSON.parse(s) as Record<string, unknown>); }
 }
 
-function harness() {
+function harness(seatStore?: SeatStore) {
   const sockets: FakeSocket[] = [];
   let t = 0;
   const timers: { at: number; run: () => void; id: number }[] = [];
@@ -39,6 +39,7 @@ function harness() {
     now: () => t, random: () => 1,
     setTimer: (run, ms) => { const id = nextId++; timers.push({ at: t + ms, run, id }); return id; },
     clearTimer: (id) => { const i = timers.findIndex((x) => x.id === id); if (i >= 0) timers.splice(i, 1); },
+    ...(seatStore ? { seatStore } : {}),
   });
   const advance = (ms: number): void => {
     t += ms;
@@ -116,6 +117,43 @@ describe('relay transport: connecting', () => {
     h.last().open(); h.last().welcome();
     expect(h.transport.trouble()).toBeNull();
     expect(h.transport.state()).toBe('open');
+  });
+});
+
+describe('relay transport: a reload keeps its seat (QA round 2, should-fix 2)', () => {
+  const memoryStore = (): SeatStore & { value: Seat | null } => {
+    const store = { value: null as Seat | null, load: () => store.value, save: (seat: Seat | null) => { store.value = seat; } };
+    return store;
+  };
+
+  it('the seat the relay gives is kept, and the next page of the tab asks for it in its first hello', () => {
+    const store = memoryStore();
+    const page1 = harness(store);
+    page1.last().open(); page1.last().welcome('aaaa1111', 'S'.repeat(22));
+    expect(store.value).toEqual({ id: 'aaaa1111', key: 'S'.repeat(22) });
+    page1.transport.close();
+    const page2 = harness(store);
+    page2.last().open();
+    expect(page2.last().messages()[0]).toEqual({ t: 'hi', resume: { id: 'aaaa1111', key: 'S'.repeat(22) } });
+  });
+
+  it('a stored seat that does not have the relay\'s shape is ignored', () => {
+    const store = memoryStore();
+    store.value = { id: 'NOT AN ID', key: 'short' };
+    const page = harness(store);
+    page.last().open();
+    expect(page.last().messages()[0]).toEqual({ t: 'hi' });
+  });
+
+  it('when another page takes the seat (4009, a copied tab), this one forgets it and comes back as a new seat', () => {
+    const store = memoryStore();
+    const page = harness(store);
+    page.last().open(); page.last().welcome('aaaa1111', 'S'.repeat(22));
+    page.last().drop(4009);
+    expect(store.value).toBeNull();
+    page.advance(NETPLAY_CONFIG.reconnectMinMs);
+    page.last().open();
+    expect(page.last().messages()[0]).toEqual({ t: 'hi' });
   });
 });
 

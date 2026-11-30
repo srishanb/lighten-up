@@ -33,7 +33,7 @@ export interface SocketLike {
 export type SocketFactory = (url: string) => SocketLike;
 
 /** The relay's close codes this transport acts on (server/relay/src/wire.ts). */
-const CLOSE_ROOM_FULL = 4001, CLOSE_BAD_ROOM = 4002, CLOSE_BUSY = 4005, CLOSE_IDLE = 4006;
+const CLOSE_ROOM_FULL = 4001, CLOSE_BAD_ROOM = 4002, CLOSE_BUSY = 4005, CLOSE_IDLE = 4006, CLOSE_REPLACED = 4009;
 /** WebSocket.OPEN. */
 const OPEN = 1;
 /** The relay's ids: 8 lowercase letters and digits. */
@@ -55,13 +55,30 @@ export interface WebSocketTransportOptions {
   random?: () => number;
   setTimer?: (run: () => void, ms: number) => unknown;
   clearTimer?: (timer: unknown) => void;
+  /** Keeps the seat across reloads of the same tab (optional). */
+  seatStore?: SeatStore;
 }
 
 interface Queued { text: string; latest?: string }
 
+/** A seat the relay gave this page: its id and its key. */
+export interface Seat { id: string; key: string }
+/**
+ * Where a page keeps its seat for the life of its tab, so a reload comes back as the same seat instead of a new one
+ * (five quick reloads used to fill the room with absent seats for two minutes). The game passes the tab's
+ * `sessionStorage` (connect.ts); tests pass nothing.
+ */
+export interface SeatStore { load(): Seat | null; save(seat: Seat | null): void }
+
 /** The address to open: the relay's base address with `/play?room=CODE`. */
 export function relayRoomUrl(relayUrl: string, room: string): string {
   return `${relayUrl.replace(/\/+$/, '')}/play?room=${encodeURIComponent(room)}`;
+}
+
+/** The stored seat, if it has the relay's shape (anything else is ignored). */
+function readSeat(store: SeatStore | undefined): Seat | null {
+  const seat = store?.load() ?? null;
+  return seat && RELAY_ID.test(seat.id) && /^[A-Za-z0-9_-]{22}$/.test(seat.key) ? seat : null;
 }
 
 const browserSocket: SocketFactory = (url) => new WebSocket(url) as unknown as SocketLike;
@@ -82,7 +99,7 @@ export function createWebSocketTransport(options: WebSocketTransportOptions): Tr
   let everOpen = false;
   let idle = false;
   let trouble: TransportTrouble | null = null;
-  let seat: { id: string; key: string } | null = null;
+  let seat: Seat | null = readSeat(options.seatStore);
   let attempts = 0;
   let firstTryMs = now();
   let timer: unknown = null;
@@ -128,6 +145,7 @@ export function createWebSocketTransport(options: WebSocketTransportOptions): Tr
     }
     if (m.t === 'welcome' && typeof m.id === 'string' && RELAY_ID.test(m.id) && typeof m.key === 'string' && m.key.length <= 64) {
       seat = { id: m.id, key: m.key };
+      options.seatStore?.save(seat);
       welcomed = true;
       others.clear();
       if (Array.isArray(m.peers)) for (const peer of m.peers.slice(0, 16)) if (typeof peer === 'string' && RELAY_ID.test(peer)) others.add(peer);
@@ -174,6 +192,9 @@ export function createWebSocketTransport(options: WebSocketTransportOptions): Tr
     if (closedByGame || finished) return;
     if (code === CLOSE_BAD_ROOM) { finished = true; trouble = 'unreachable'; return; }
     if (code === CLOSE_IDLE) { idle = true; return; }
+    // Another page took this seat with its key (a copy of this tab): give the seat up and come back as a new one, so the
+    // two never take it from each other in turn.
+    if (code === CLOSE_REPLACED) { seat = null; options.seatStore?.save(null); schedule(backoff()); return; }
     if (code === CLOSE_ROOM_FULL || code === CLOSE_BUSY) { trouble = code === CLOSE_ROOM_FULL ? 'full' : 'busy'; schedule(config.fullRetryMs); return; }
     if (everOpen) trouble = 'reconnecting';
     schedule(backoff());

@@ -175,9 +175,9 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
   };
   const refuse = (reason: RefuseReason): void => { status = 'refused'; refused = reason; };
   /** The host takes `from` as its guest (a first guest, or one replacing a silent or departed one). */
-  const takeGuest = (from: string, look: CandleLook, theirToken: string | null): void => {
+  const takeGuest = (from: string, look: CandleLook, theirToken: string | null, newPage = false): void => {
     peerToken = theirToken;
-    if (peer !== from) { remoteCandle.clear(); confirmed = false; events.clearOutbox(); if (status === 'connected' || status === 'left') status = 'waiting'; }
+    if (peer !== from || newPage) { remoteCandle.clear(); confirmed = false; events.clearOutbox(); if (status === 'connected' || status === 'left') status = 'waiting'; }
     peer = from;
     remoteLook = look;
     refused = null;
@@ -204,6 +204,8 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
   function handle(from: string, msg: Message): void {
     if (role === 'host' && msg.type === 'join') {
       if (msg.build !== options.build) { post(from, { type: 'refuse', reason: 'version' }); return; }
+      // The same relay seat with another token: a new page of that tab (it reloaded and kept its seat). A new guest.
+      if (peer === from && peerToken !== null && msg.token !== undefined && msg.token !== peerToken) { takeGuest(from, msg.look, msg.token, true); return; }
       if (peer === from) { lastHeardMs = now(); if (!confirmed) hello(from); return; }
       // The same guest under a new relay id (the relay restarted, or it landed on another instance): it presents its token.
       if (peer !== null && peerToken !== null && msg.token === peerToken) { peer = from; lastHeardMs = now(); hello(from); return; }
@@ -216,7 +218,8 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
       if (status === 'refused') return;
       const sameHost = peerToken !== null && msg.token === peerToken;
       if (peer !== null && peer !== from && sameHost) peer = from; // the same host under a new relay id: carry on
-      else if (peer !== null && (peer !== from || (status === 'left' && leftByBye))) {
+      // The same relay seat with another token is a new page of the host's tab (it reloaded and kept its seat).
+      else if (peer !== null && (peer !== from || (status === 'left' && leftByBye) || (peerToken !== null && msg.token !== undefined && msg.token !== peerToken))) {
         // Another host page in this room: only once ours has gone (it said goodbye, or went quiet), and only with the
         // same world; then the handshake starts again with it (the host reloaded, or closed and reopened its link).
         const gone = status === 'left' || now() - lastHeardMs > config.replaceSilentGuestMs;
