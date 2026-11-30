@@ -233,7 +233,10 @@ says so and keeps trying.
 host's address bar keeps the room code and the climb's seed, so the new page builds the same forest, and a guest whose
 host went quiet or said goodbye keeps asking (quickly for ten seconds, then every three seconds, for ten minutes). Each
 player stays where they were; the host starts its run again from the ground, as a reload always does. If the host comes
-back in a different climb (a changed link), the guest is told to open the host's new link.
+back in a different climb (a changed link), the guest is told to open the host's new link. A tab keeps its place in
+the relay's room for as long as it is open, so even many quick reloads in a row never lock a player out. The token
+each game sends in its handshake is heard by anyone in the room, so it is honoured only once the player it names has
+gone quiet (after a relay restart); a page that repeats it while that player is playing is treated as a stranger.
 
 **Solo play never touches the network**: without `?mp=` no connection of any kind is made (a test pins it, and the
 network log of a solo page shows only the page's own files). The relay's address is `relayUrl` in

@@ -208,6 +208,8 @@ server. Still trying…". Two windows on one computer still work with `&local=1`
   second, so a long climb carries on (the status line may say "Connection lost. Reconnecting…" for a moment).
 - A new deploy, or Cloud Run moving the instance, ends every room; both games reconnect under new ids and know each
   other again by the token in their handshake, so they carry on as the same two players.
+- A tab keeps its seat (id and secret key) in the browser's session storage for as long as it is open, so a reload
+  comes back as the same seat; any number of quick reloads never fills the room.
 - If the host reloads its page or reopens its link, the guest finds it again by itself (the host's address keeps the
   room and the climb). A guest whose link names a room nobody hosts is told so.
 - The per-address cap trusts the last `X-Forwarded-For` entry. On a plain `run.app` address that is what Google's

@@ -46,8 +46,11 @@ Coming back: the relay remembers a room's seats (id and key) while anyone is con
 player's seat for `RELAY_SEAT_GRACE_MS` (2 minutes) whatever else joins and leaves (at most 6 seats a room; past that a
 newcomer is told the room is full until an absent seat's time runs out). A seat is given back only to the holder of its
 key; an id the relay does not hold, with any key, gets a new id. A seat whose connection is gone holds no place among
-the players, so a reloaded page can still join. After a relay restart no seat is known: both players get new ids, and
-the games know each other again by the player token in their own handshake (protocol 4), as the same two players.
+the players. The game keeps its seat's id and key in the tab's `sessionStorage`, so a reloaded page asks for its own
+seat back instead of taking a new one (any number of quick reloads never fills the room). A connection whose seat
+another connection took with the key (a copied tab) is closed with 4009 and comes back as a new seat. After a relay
+restart no seat is known: both players get new ids, and the games know each other again by the player token in their
+own handshake (protocol 4), honoured only once the old id has gone quiet.
 
 Every frame a connection sends counts: its bytes as they arrive on the socket (frame headers, pings, fragments), and
 each message, ping and pong as a frame. The relay never answers a client's ping (browsers never send one). A connection
@@ -83,7 +86,7 @@ own (429, 503), which the relay never sees; their billing is unverified (docs/RE
 GiB-second, Premium Tier data $0.12 per GiB to North America and up to $0.23 to the dearest destination) that is $0.17
 to $0.27 an hour and $4.13 to $6.45 a day before the free allowance (`worstCase` in `src/config.ts`; printed at start).
 
-Close codes: 1001 relay restarting (or replaced by a newer connection of the same player), 1009 message too big,
+Close codes: 1001 relay restarting, 4009 replaced by a newer connection of the same seat, 1009 message too big,
 4001 room full, 4002 bad room, 4003 bad message (not a hello first, not a JSON object, binary), 4004 no hello,
 4005 relay busy (too many rooms), 4006 idle, 4008 too fast (frames or bytes). A refused upgrade gets HTTP 403 (origin),
 404 (path or room code), 429 (too many connections from one address) or 503 (too many connections, or shutting down), or
