@@ -45,6 +45,8 @@ export interface SessionOptions {
   world?: WorldOptions;
   /** This end's id on a shared channel. Random by default. */
   peerId?: string;
+  /** This page's player token, sent in `join` and `hello` so the other game knows it again under a new relay id. Random by default. */
+  token?: string;
   /** Bounds for every received number (protocol.ts `messageLimits` of the local game config). The game's own by default. */
   limits?: MessageLimits;
 }
@@ -77,12 +79,19 @@ export interface NetplaySession {
   resumed(): boolean;
   /** The other end's id, or null; a new id means a new player (a reload). */
   peerId(): string | null;
+  /**
+   * The other player as a person: its token when it sent one, else its id. Unlike `peerId` it stays the same when the
+   * relay gives the same player a new id (a relay restart), and changes for a new page (a reload).
+   */
+  peerPlayer(): string | null;
   /** Send an event reliably, stamped `atMs` (shared time, now by default); returns its id. */
   sendEvent(event: NetEvent, atMs?: number): string;
   /** Events that arrived since the last call, each once. */
   takeEvents(): ReceivedEvent[];
+  /** True while a guest hears a host of this room whose world is not this game's (a host that started another climb). */
+  otherWorld(): boolean;
   /** How the connection is (connecting, open, closed) and what is wrong with it, for the status line. */
-  link(): { state: TransportState; trouble: TransportTrouble | null };
+  link(): { state: TransportState; trouble: TransportTrouble | null; others: number | null };
   /** Counters for tests and the dev readout. */
   stats(): { sentStates: number; receivedStates: number; pendingEvents: number; delayMs: number; rttMs: number | null };
   /** Say goodbye and close the transport. */
@@ -90,6 +99,18 @@ export interface NetplaySession {
 }
 
 const randomId = (): string => Math.random().toString(36).slice(2, 10);
+/** A player token: 16 lowercase letters and digits from the browser's crypto (Math.random only without it). */
+function randomToken(): string {
+  const bytes = new Uint8Array(16);
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes); else for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+  let out = '';
+  for (const byte of bytes) out += 'abcdefghijklmnopqrstuvwxyz0123456789'[byte % 36];
+  return out;
+}
+/** A guest whose host has gone quiet keeps asking for it, quickly at first, then every few seconds, for this long (ms). */
+const ASK_QUICKLY_MS = 10_000;
+const ASK_SLOWLY_EVERY_MS = 3000;
+const STOP_ASKING_MS = 10 * 60_000;
 /** The first few pings go out quickly so the clock is right within a second of meeting. */
 const QUICK_PINGS = 5;
 const QUICK_PING_MS = 150;
@@ -119,6 +140,10 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
   let lastPingMs = Number.NEGATIVE_INFINITY;
   let pings = 0, seq = 0, sentStates = 0, receivedStates = 0;
   let inbox: ReceivedEvent[] = [];
+  const token = options.token ?? randomToken();
+  /** The other player's token, from its `join` or `hello`. */
+  let peerToken: string | null = null;
+  let otherWorld = false;
 
   /** This end as the other side knows it: the connection's stamp when it has one (the relay), else `me`. */
   const self = (): string => transport.selfId() ?? me;
@@ -128,7 +153,7 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
     const latest = LATEST[msg.type];
     transport.send(envelope(self(), to, msg), latest ? { latest } : undefined);
   };
-  const hello = (to: string): void => { lastHelloMs = now(); post(to, { type: 'hello', build: options.build, world: world!, look: options.look }); };
+  const hello = (to: string): void => { lastHelloMs = now(); post(to, { type: 'hello', build: options.build, world: world!, look: options.look, token }); };
   const connect = (resuming: boolean): void => {
     status = 'connected';
     confirmed = true;
@@ -150,7 +175,8 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
   };
   const refuse = (reason: RefuseReason): void => { status = 'refused'; refused = reason; };
   /** The host takes `from` as its guest (a first guest, or one replacing a silent or departed one). */
-  const takeGuest = (from: string, look: CandleLook): void => {
+  const takeGuest = (from: string, look: CandleLook, theirToken: string | null): void => {
+    peerToken = theirToken;
     if (peer !== from) { remoteCandle.clear(); confirmed = false; events.clearOutbox(); if (status === 'connected' || status === 'left') status = 'waiting'; }
     peer = from;
     remoteLook = look;
@@ -161,30 +187,50 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
   };
 
   const sameWorld = (other: WorldOptions): boolean => world !== null && world.seed === other.seed && world.walls === other.walls;
+  /** A guest starts the handshake again with a new host page in the same room and world (the host reloaded or came back). */
+  const newHost = (from: string): void => {
+    status = 'waiting';
+    confirmed = false;
+    leftByBye = false;
+    leftAtMs = null;
+    isResumed = false;
+    handshakeFromMs = now();
+    pings = 0;
+    remoteCandle.clear();
+    events.clearOutbox();
+    peer = from;
+  };
 
   function handle(from: string, msg: Message): void {
     if (role === 'host' && msg.type === 'join') {
       if (msg.build !== options.build) { post(from, { type: 'refuse', reason: 'version' }); return; }
       if (peer === from) { lastHeardMs = now(); if (!confirmed) hello(from); return; }
+      // The same guest under a new relay id (the relay restarted, or it landed on another instance): it presents its token.
+      if (peer !== null && peerToken !== null && msg.token === peerToken) { peer = from; lastHeardMs = now(); hello(from); return; }
       const silent = now() - lastHeardMs > config.replaceSilentGuestMs;
       if (peer !== null && status !== 'left' && !silent) { post(from, { type: 'refuse', reason: 'full' }); return; }
-      takeGuest(from, msg.look);
+      takeGuest(from, msg.look, msg.token ?? null);
       return;
     }
     if (role === 'guest' && msg.type === 'hello') {
       if (status === 'refused') return;
-      if (peer !== null && peer !== from) {
-        // Another host id: only the same host coming back under a new id (the relay lost its seat), after a silence,
-        // with the same world. Anything else is ignored, as before.
-        const silent = status === 'left' || now() - lastHeardMs > config.replaceSilentGuestMs;
-        if (!silent || leftByBye || !sameWorld(msg.world)) return;
-        peer = from;
+      const sameHost = peerToken !== null && msg.token === peerToken;
+      if (peer !== null && peer !== from && sameHost) peer = from; // the same host under a new relay id: carry on
+      else if (peer !== null && (peer !== from || (status === 'left' && leftByBye))) {
+        // Another host page in this room: only once ours has gone (it said goodbye, or went quiet), and only with the
+        // same world; then the handshake starts again with it (the host reloaded, or closed and reopened its link).
+        const gone = status === 'left' || now() - lastHeardMs > config.replaceSilentGuestMs;
+        if (!gone) return;
+        if (!sameWorld(msg.world)) { otherWorld = true; return; }
+        newHost(from);
       }
       // Once past the handshake a hello only repeats it: a different build then is not this host, and is ignored.
       if (msg.build !== options.build) { if (status !== 'waiting') return; post(from, { type: 'refuse', reason: 'version' }); refuse('version'); return; }
       if (peer === null) handshakeFromMs = now();
       peer = from;
-      world = msg.world;
+      peerToken = msg.token ?? null;
+      otherWorld = false;
+      if (world === null) world = msg.world;
       remoteLook = msg.look;
       refused = null;
       lastHeardMs = now();
@@ -247,9 +293,14 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
       }
       const t = now();
       if (status === 'refused') return;
-      if (role === 'guest' && status === 'waiting') {
-        if (t - lastJoinMs >= config.joinEveryMs) { lastJoinMs = t; post('*', { type: 'join', build: options.build, look: options.look }); }
-        if (peer !== null && t - handshakeFromMs > config.handshakeTimeoutMs) { refuse('timeout'); return; }
+      if (role === 'guest') {
+        // Asking: while waiting, and whenever the host has gone quiet or left (it may come back under a new relay id or
+        // as a new page): quickly at first, then every few seconds, then not at all after ten minutes.
+        const quietMs = t - lastHeardMs;
+        const asking = status === 'waiting' || (peer !== null && quietMs > config.replaceSilentGuestMs && quietMs < STOP_ASKING_MS) || (status === 'left' && quietMs < STOP_ASKING_MS);
+        const every = status === 'waiting' || quietMs < ASK_QUICKLY_MS ? config.joinEveryMs : ASK_SLOWLY_EVERY_MS;
+        if (asking && t - lastJoinMs >= every) { lastJoinMs = t; post('*', { type: 'join', build: options.build, look: options.look, token }); }
+        if (status === 'waiting' && peer !== null && t - handshakeFromMs > config.handshakeTimeoutMs) { refuse('timeout'); return; }
       }
       if (role === 'host' && status === 'waiting' && peer !== null) {
         if (t - handshakeFromMs > config.handshakeTimeoutMs) { peer = null; remoteLook = null; }
@@ -265,6 +316,7 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
       // After a silence this side keeps sending its candle, so the other side can pick up again when it hears it.
       const silentLeft = status === 'left' && !leftByBye;
       if (status !== 'connected' && !silentLeft) return;
+      // At most `sendHz`: a state goes on the first frame at least 1000 / sendHz after the last (16.7 to 20 Hz at 60 fps).
       if (t - lastStateMs >= 1000 / config.sendHz && clock.synced()) {
         lastStateMs = t;
         sentStates++;
@@ -284,13 +336,15 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
     connectionId: () => connections,
     resumed: () => status === 'connected' && isResumed,
     peerId: () => peer,
+    peerPlayer: () => (peer === null ? null : peerToken ?? peer),
     sendEvent(event, atMs) {
       const message = events.send(event, atMs ?? clock.nowMs(), now());
       if (status === 'connected' && peer !== null) post(peer, message);
       return message.id;
     },
     takeEvents() { const taken = inbox; inbox = []; return taken; },
-    link: () => ({ state: transport.state(), trouble: transport.trouble() }),
+    otherWorld: () => otherWorld,
+    link: () => ({ state: transport.state(), trouble: transport.trouble(), others: transport.others() }),
     stats: () => ({ sentStates, receivedStates, pendingEvents: events.pending(), delayMs: remoteCandle.delayMs(), rttMs: clock.rttMs() }),
     close() {
       if (peer !== null && transport.state() === 'open') for (let i = 0; i < 3; i++) post(peer, { type: 'bye' });

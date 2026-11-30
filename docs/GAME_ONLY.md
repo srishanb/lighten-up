@@ -215,13 +215,24 @@ and the **link to send** to the other player, with a Copy link button. The other
 (`server/relay/`, how to deploy it in [RELAY_DEPLOY.md](RELAY_DEPLOY.md)) that hands each message from one player to
 the other in the same room. It keeps nothing once the room empties and logs only counts. It also says who sent each
 message, from the connection itself, so nobody else can speak as one of the two players. A third player who opens
-the link is told the room already has two players.
+the link is told the room already has two players. A guest whose link names a room nobody hosts (a wrong or old code)
+is told "No one is hosting this room yet"; a two-player link with no valid room code plays alone and says why. The
+relay is a hobby relay: ten rooms at once, and one budget for everything it sends, so its bill has a stated ceiling
+whatever anyone does (RELAY_DEPLOY.md, "What it costs").
 
 **When the connection drops** (Wi-Fi changes, the laptop sleeps, Cloud Run cuts every connection after 60 minutes, or
 the relay restarts), the line says "Connection lost. Reconnecting…" and the game tries again by itself, waiting a
 little longer each time (half a second, then up to 8 s). It comes back as the same player in the same room, so the
 other game simply sees its candle again ("The other player is back."), with the wax taken and the crumbling ledges
-agreed again. If the relay cannot be reached at all, the line says so and keeps trying.
+agreed again. After a relay restart the relay hands out new ids; the two games know each other again by a random
+token each sent in its handshake, and carry on as the same players. If the relay cannot be reached at all, the line
+says so and keeps trying.
+
+**When the host reloads its page, or closes its link and opens it again**, the guest finds it again by itself: the
+host's address bar keeps the room code and the climb's seed, so the new page builds the same forest, and a guest whose
+host went quiet or said goodbye keeps asking (quickly for ten seconds, then every three seconds, for ten minutes). Each
+player stays where they were; the host starts its run again from the ground, as a reload always does. If the host comes
+back in a different climb (a changed link), the guest is told to open the host's new link.
 
 **Solo play never touches the network**: without `?mp=` no connection of any kind is made (a test pins it, and the
 network log of a solo page shows only the page's own files). The relay's address is `relayUrl` in
@@ -275,10 +286,10 @@ every list it can fill (taken drops, crumbling ledges, unread messages) has a ca
 cannot freeze the game or grow its memory; it can slow the game while the flood lasts. A two-player run never saves a best height (a head is
 a step up). The connection's numbers are in `src/config/netplay.config.ts`.
 
-What it does not do yet: a lobby screen (it starts from the link), let a reloaded host be rejoined by itself (the guest
-carries on alone and must reload to join the new host), run in the desktop app (its request filter blocks every
-address but its own; it would need the relay's address allowed), more than one relay instance (one instance holds at
-most 200 players),
+What it does not do yet: a lobby screen (it starts from the link), run in the desktop app (its request filter blocks
+every address but its own; it would need the relay's address allowed), more than one relay instance (one instance
+holds at most 20 players by default; if Cloud Run briefly runs two, a player left alone in a room reconnects after
+15 s and the two meet again),
 more than two players, light from the other candle's flame at night (its candle is drawn above the
 darkness, but it casts no light), or a check of the feel with two real people.
 

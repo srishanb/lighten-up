@@ -167,7 +167,7 @@ export function createVersusClient(session: NetplaySession, gameConfig: GameConf
       // Appended one by one: an id list that comes from the other player is never spread into a call.
       const showAll = (ids: readonly string[]): void => { for (const id of ids) changes.show.push(id); };
       // A new other player (a reload): the drops the last one took are free again.
-      const peer = session.peerId();
+      const peer = session.peerPlayer();
       if (peer !== null && peer !== knownPeer) { if (knownPeer !== null) showAll(claims.clearRemote()); knownPeer = peer; }
       // After every (re)connection, tell the other game what outlives a message: this run's wax and the crumbling ledges.
       if (session.status() === 'connected' && session.connectionId() !== syncedConnection) {

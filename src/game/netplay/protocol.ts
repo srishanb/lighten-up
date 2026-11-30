@@ -20,8 +20,10 @@ import type { GameConfig } from '../../shared/contracts/config';
  * Bump when a message changes shape or meaning. Two games with different versions do not play together.
  * 2: bounded fields, the `sync` event, handshake resends, a knock stamped with its contact time.
  * 3: phase B (the relay): a sender is who the relay says, a hello is ignored past the handshake, states are rounded.
+ * 4: a player token in `join` and `hello` (the two games know each other again after the relay gives new ids), and a
+ *    state sent as a short array (`toWire`): field names were about 45% of a state's bytes.
  */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 export type Role = 'host' | 'guest';
 
@@ -83,8 +85,9 @@ export type NetEvent =
 export type RefuseReason = 'version' | 'full' | 'timeout';
 
 export type Message =
-  | { type: 'join'; build: string; look: CandleLook }
-  | { type: 'hello'; build: string; world: WorldOptions; look: CandleLook }
+  /** `token`: this page's random player token, so the other game can tell the same player under a new relay id. */
+  | { type: 'join'; build: string; look: CandleLook; token?: string }
+  | { type: 'hello'; build: string; world: WorldOptions; look: CandleLook; token?: string }
   | { type: 'welcome'; look: CandleLook }
   | { type: 'refuse'; reason: 'version' | 'full' }
   | { type: 'ping'; t0: number }
@@ -210,24 +213,33 @@ function world(r: Reader, value: unknown): WorldOptions | null {
   return seed === null ? null : { seed, walls: value.walls };
 }
 
+/** The flags of a state on the wire: bit 0 grounded, bit 1 charging, bit 2 out. */
+const FLAG_GROUNDED = 1, FLAG_CHARGING = 2, FLAG_OUT = 4;
+
+/**
+ * A state's body as sent: `[x, y, vx, vy, flags, platformId, charge01, aim, fuel01, candleSeed, run]`, plus
+ * `rideOffsetX` at the end while riding. Every number in it is read through its row of the table, as before.
+ */
 function body(r: Reader, value: unknown): BodyState | null {
-  if (!isObject(value)) return null;
-  const { grounded, platformId, charging, out } = value;
-  if (!bool(grounded) || !bool(charging) || !bool(out) || !(platformId === null || str(platformId))) return null;
-  const aim = r.num(value.aim, 'state.body.aim');
+  if (!Array.isArray(value) || (value.length !== 11 && value.length !== 12)) return null;
+  const [rawX, rawY, rawVx, rawVy, flags, platformId, rawCharge, rawAim, rawFuel, rawSeed, rawRun, rawRide] = value as unknown[];
+  if (!Number.isInteger(flags) || (flags as number) < 0 || (flags as number) > 7 || !(platformId === null || str(platformId))) return null;
+  const f = flags as number;
+  const aim = r.num(rawAim, 'state.body.aim');
   if (aim === null) return null;
-  const x = r.num(value.x, 'state.body.x'), y = r.num(value.y, 'state.body.y');
-  const vx = r.num(value.vx, 'state.body.vx'), vy = r.num(value.vy, 'state.body.vy');
-  const charge01 = r.num(value.charge01, 'state.body.charge01'), fuel01 = r.num(value.fuel01, 'state.body.fuel01');
-  const candleSeed = r.num(value.candleSeed, 'state.body.candleSeed'), run = r.num(value.run, 'state.body.run');
+  const x = r.num(rawX, 'state.body.x'), y = r.num(rawY, 'state.body.y');
+  const vx = r.num(rawVx, 'state.body.vx'), vy = r.num(rawVy, 'state.body.vy');
+  const charge01 = r.num(rawCharge, 'state.body.charge01'), fuel01 = r.num(rawFuel, 'state.body.fuel01');
+  const candleSeed = r.num(rawSeed, 'state.body.candleSeed'), run = r.num(rawRun, 'state.body.run');
   if (x === null || y === null || vx === null || vy === null || charge01 === null || fuel01 === null || candleSeed === null || run === null) return null;
   let rideOffsetX: number | undefined;
-  if (value.rideOffsetX !== undefined) {
-    const offset = r.num(value.rideOffsetX, 'state.body.rideOffsetX');
+  if (value.length === 12) {
+    const offset = r.num(rawRide, 'state.body.rideOffsetX');
     if (offset === null) return null;
     rideOffsetX = offset;
   }
-  return { x, y, vx, vy, grounded, platformId, charging, charge01, aim: aim as -1 | 0 | 1, fuel01, out, candleSeed, run, ...(rideOffsetX !== undefined ? { rideOffsetX } : {}) };
+  return { x, y, vx, vy, grounded: (f & FLAG_GROUNDED) !== 0, platformId: platformId as string | null, charging: (f & FLAG_CHARGING) !== 0, charge01,
+    aim: aim as -1 | 0 | 1, fuel01, out: (f & FLAG_OUT) !== 0, candleSeed, run, ...(rideOffsetX !== undefined ? { rideOffsetX } : {}) };
 }
 
 function sync(r: Reader, value: Record<string, unknown>): NetEvent | null {
@@ -271,13 +283,20 @@ function netEvent(r: Reader, value: unknown): NetEvent | null {
   }
 }
 
+/** A player token: 8 to 32 lowercase letters and digits; '' when absent; null (drop the message) when malformed. */
+const TOKEN = /^[a-z0-9]{8,32}$/;
+const token = (value: unknown): string | null => (value === undefined ? '' : typeof value === 'string' && TOKEN.test(value) ? value : null);
+
 function message(r: Reader, value: unknown): Message | null {
   if (!isObject(value)) return null;
   switch (value.type) {
-    case 'join': { const l = look(r, value.look, 'join.look.candleSeed'); return str(value.build) && l ? { type: 'join', build: value.build, look: l } : null; }
+    case 'join': {
+      const l = look(r, value.look, 'join.look.candleSeed'), t = token(value.token);
+      return str(value.build) && l && t !== null ? { type: 'join', build: value.build, look: l, ...(t ? { token: t } : {}) } : null;
+    }
     case 'hello': {
-      const l = look(r, value.look, 'hello.look.candleSeed'), w = world(r, value.world);
-      return str(value.build) && l && w ? { type: 'hello', build: value.build, world: w, look: l } : null;
+      const l = look(r, value.look, 'hello.look.candleSeed'), w = world(r, value.world), t = token(value.token);
+      return str(value.build) && l && w && t !== null ? { type: 'hello', build: value.build, world: w, look: l, ...(t ? { token: t } : {}) } : null;
     }
     case 'welcome': { const l = look(r, value.look, 'welcome.look.candleSeed'); return l ? { type: 'welcome', look: l } : null; }
     case 'refuse': return value.reason === 'version' || value.reason === 'full' ? { type: 'refuse', reason: value.reason } : null;
@@ -286,8 +305,8 @@ function message(r: Reader, value: unknown): Message | null {
       const t0 = r.num(value.t0, 'pong.t0'), hostMs = r.num(value.hostMs, 'pong.hostMs');
       return t0 === null || hostMs === null ? null : { type: 'pong', t0, hostMs };
     }
-    case 'state': {
-      const seq = r.num(value.seq, 'state.seq'), atMs = r.num(value.atMs, 'state.atMs'), b = body(r, value.body);
+    case 's': {
+      const seq = r.num(value.q, 'state.seq'), atMs = r.num(value.t, 'state.atMs'), b = body(r, value.b);
       return seq === null || atMs === null || !b ? null : { type: 'state', seq, atMs, body: b };
     }
     case 'event': {
@@ -343,8 +362,21 @@ export function roundBodyForWire(body: BodyState): BodyState {
 /** A shared time as sent: to 1/100 ms. */
 export const roundTimeForWire = (ms: number): number => round(ms, 2);
 
+/** A message as sent: the same object, except a state, which goes as `{ type: 's', q: seq, t: atMs, b: [...] }`. */
+export function toWire(msg: Message): unknown {
+  if (msg.type !== 'state') return msg;
+  const b = msg.body;
+  const flags = (b.grounded ? FLAG_GROUNDED : 0) | (b.charging ? FLAG_CHARGING : 0) | (b.out ? FLAG_OUT : 0);
+  const array: unknown[] = [b.x, b.y, b.vx, b.vy, flags, b.platformId, b.charge01, b.aim, b.fuel01, b.candleSeed, b.run];
+  if (b.rideOffsetX !== undefined) array.push(b.rideOffsetX);
+  return { type: 's', q: msg.seq, t: msg.atMs, b: array };
+}
+
+/** A message wrapped for sending (what goes over a transport). `parseEnvelope` turns it back into an `Envelope`. */
+export interface WireEnvelope { v: number; from: string; to: string; msg: unknown }
+
 /** Wrap a message for sending. */
-export const envelope = (from: string, to: string, msg: Message): Envelope => ({ v: PROTOCOL_VERSION, from, to, msg });
+export const envelope = (from: string, to: string, msg: Message): WireEnvelope => ({ v: PROTOCOL_VERSION, from, to, msg: toWire(msg) });
 
 /** Acknowledgements split into messages no longer than the receiver's list limit. */
 export function ackChunks(ids: readonly string[], size = DEFAULT_LIMITS['ack.ids#'].max): string[][] {

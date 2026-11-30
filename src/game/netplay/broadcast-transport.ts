@@ -37,6 +37,7 @@ export function createBroadcastTransport(room: string): Transport | null {
     state: (): TransportState => (open ? 'open' : 'closed'),
     trouble: () => null,
     selfId: () => null,
+    others: () => null,
     close() { if (!open) return; open = false; inbox = []; channel.close(); },
   };
 }

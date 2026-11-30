@@ -6,7 +6,11 @@
  * how a candle moves: the rules of two candles meeting are in `game.config.ts` `versus`.
  */
 export interface NetplayConfig {
-  /** How many times a second a game sends its own candle's state (Hz). */
+  /**
+   * The most times a second a game sends its own candle's state (Hz). A state goes on the first frame at least
+   * `1000 / sendHz` ms after the last, so the real rate depends on the frame rate: at an exact 60 fps three frames fall a
+   * hair under 50 ms, so states go every third or fourth frame, about 17 a second (measured); real frame times jitter.
+   */
   sendHz: number;
   /**
    * The other candle is shown this far in the past (ms) at least, plus the measured travel time of its updates and
@@ -88,6 +92,13 @@ export interface NetplayConfig {
   unreachableAfterMs: number;
   /** A full room or a busy relay is asked again this often (ms). */
   fullRetryMs: number;
+  /**
+   * Alone this long (ms) in a relay room this game shared before, it reconnects (then twice as long each time): Cloud
+   * Run may briefly run two instances, and the two players may have landed in different rooms of the same code.
+   */
+  aloneReconnectMs: number;
+  /** A guest that has heard no host this long (ms) says nobody seems to host the room (the relay says so at once). */
+  noHostAfterMs: number;
 }
 
 export const NETPLAY_CONFIG: NetplayConfig = {
@@ -122,4 +133,6 @@ export const NETPLAY_CONFIG: NetplayConfig = {
   reconnectMaxMs: 8000,
   unreachableAfterMs: 8000,
   fullRetryMs: 3000,
+  aloneReconnectMs: 15_000,
+  noHostAfterMs: 6000,
 };

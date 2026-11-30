@@ -38,5 +38,7 @@ export interface Transport {
   trouble(): TransportTrouble | null;
   /** This end's id as the connection stamps it on what it sends, or null when it does not stamp. */
   selfId(): string | null;
+  /** How many others are in the room as the connection knows it (the relay says), or null when it cannot know. */
+  others(): number | null;
   close(): void;
 }

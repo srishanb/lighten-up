@@ -10,7 +10,7 @@ export const ORIGIN = 'https://lightenup.srishan.work';
 /** A relay on a free port with the given changes to the default limits; its log lines are collected. */
 export async function relayFor(changes: Partial<RelayConfig> = {}): Promise<{ relay: Relay; logs: string[] }> {
   const logs: string[] = [];
-  const relay = await startRelay({ ...DEFAULT_CONFIG, ...changes }, 0, (message, fields) => logs.push(JSON.stringify({ message, ...fields })));
+  const relay = await startRelay({ ...DEFAULT_CONFIG, maxConnectionsPerAddress: 100, ...changes }, 0, (message, fields) => logs.push(JSON.stringify({ message, ...fields })));
   return { relay, logs };
 }
 

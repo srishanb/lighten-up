@@ -40,7 +40,9 @@ const OPEN = 1;
 const RELAY_ID = /^[a-z0-9]{8}$/;
 
 export type RelayTransportConfig = Pick<NetplayConfig, 'maxQueuedMessages' | 'maxSendQueue' | 'maxMessageBytes' | 'maxBufferedBytes'
-  | 'reconnectMinMs' | 'reconnectMaxMs' | 'unreachableAfterMs' | 'fullRetryMs'>;
+  | 'reconnectMinMs' | 'reconnectMaxMs' | 'unreachableAfterMs' | 'fullRetryMs' | 'aloneReconnectMs'>;
+/** The longest wait between reconnects while alone in a room this end shared before (ms). */
+const ALONE_RECONNECT_MAX_MS = 5 * 60_000;
 
 export interface WebSocketTransportOptions {
   /** The relay's address, `wss://...` (or `ws://localhost:...` in development). */
@@ -86,6 +88,11 @@ export function createWebSocketTransport(options: WebSocketTransportOptions): Tr
   let timer: unknown = null;
   let inbox: Delivery[] = [];
   let queue: Queued[] = [];
+  /** The other players in the room, as the relay says (welcome, joined, left). */
+  const others = new Set<string>();
+  let hadOthers = false;
+  let aloneTimer: unknown = null;
+  let aloneTries = 0;
 
   const enqueue = (item: Queued): void => {
     if (item.latest !== undefined) queue = queue.filter((q) => q.latest !== item.latest);
@@ -122,6 +129,9 @@ export function createWebSocketTransport(options: WebSocketTransportOptions): Tr
     if (m.t === 'welcome' && typeof m.id === 'string' && RELAY_ID.test(m.id) && typeof m.key === 'string' && m.key.length <= 64) {
       seat = { id: m.id, key: m.key };
       welcomed = true;
+      others.clear();
+      if (Array.isArray(m.peers)) for (const peer of m.peers.slice(0, 16)) if (typeof peer === 'string' && RELAY_ID.test(peer)) others.add(peer);
+      roomChanged();
       everOpen = true;
       attempts = 0;
       trouble = null;
@@ -129,12 +139,38 @@ export function createWebSocketTransport(options: WebSocketTransportOptions): Tr
       queue = [];
       for (const item of waiting) write(item);
     }
-    // `joined` and `left` are not needed: the session notices a player by its messages and a silence.
+    // Who is in the room: for the status line (nobody hosting yet) and to notice being left alone.
+    if ((m.t === 'joined' || m.t === 'left') && welcomed && typeof m.id === 'string' && RELAY_ID.test(m.id) && m.id !== seat?.id) {
+      if (m.t === 'joined') { if (others.size < 16) others.add(m.id); } else others.delete(m.id);
+      roomChanged();
+    }
+  }
+
+  /**
+   * Alone in a room this end shared: Cloud Run may briefly run a second instance, and a reconnect that landed there is
+   * in a different room of the same code. So after `aloneReconnectMs` alone it reconnects (as the same seat), waiting
+   * twice as long each time it is still alone, up to five minutes.
+   */
+  function roomChanged(): void {
+    if (others.size > 0) { hadOthers = true; aloneTries = 0; if (aloneTimer !== null) { clearTimer(aloneTimer); aloneTimer = null; } return; }
+    if (!hadOthers || aloneTimer !== null) return;
+    const wait = Math.min(ALONE_RECONNECT_MAX_MS, config.aloneReconnectMs * 2 ** Math.min(aloneTries, 16));
+    aloneTimer = setTimer(() => {
+      aloneTimer = null;
+      if (closedByGame || finished || others.size > 0 || socket === null || !welcomed) return;
+      aloneTries++;
+      const old = socket;
+      socket = null;
+      welcomed = false;
+      try { old.close(1000, 'alone'); } catch { /* already closing */ }
+      connect();
+    }, wait);
   }
 
   function onClose(code: number): void {
     socket = null;
     welcomed = false;
+    others.clear();
     if (closedByGame || finished) return;
     if (code === CLOSE_BAD_ROOM) { finished = true; trouble = 'unreachable'; return; }
     if (code === CLOSE_IDLE) { idle = true; return; }
@@ -186,10 +222,12 @@ export function createWebSocketTransport(options: WebSocketTransportOptions): Tr
       return trouble;
     },
     selfId: () => seat?.id ?? null,
+    others: () => (welcomed ? others.size : null),
     close() {
       if (closedByGame) return;
       closedByGame = true;
       if (timer !== null) { clearTimer(timer); timer = null; }
+      if (aloneTimer !== null) { clearTimer(aloneTimer); aloneTimer = null; }
       const open = socket;
       socket = null;
       inbox = [];

@@ -18,6 +18,7 @@ import type { CrumbleState } from '../player/crumble';
 import type { PlayerInput, PlayerState } from '../player/types';
 import type { WorldOptions } from './protocol';
 import { createRemoteView } from './remote-view';
+import { netplayStatusKey, type StatusKey } from './status-key';
 import type { NetplaySession } from './session';
 import { createWorldTimeFollower } from './shared-clock';
 import { createVersusClient, type LocalLook, type WorldChanges } from './versus-client';
@@ -66,8 +67,6 @@ export interface NetplayLink {
   destroy(): void;
 }
 
-type StatusKey = 'netplay.waiting' | 'netplay.waiting.share' | 'netplay.connected' | 'netplay.back' | 'netplay.left' | 'netplay.refused.version'
-  | 'netplay.refused.full' | 'netplay.refused.timeout' | 'netplay.connecting' | 'netplay.reconnecting' | 'netplay.unreachable' | 'netplay.busy';
 
 export function createNetplayLink(scene: Phaser.Scene, options: NetplayLinkOptions): NetplayLink {
   const { session, gameConfig, config, stores } = options;
@@ -85,29 +84,7 @@ export function createNetplayLink(scene: Phaser.Scene, options: NetplayLinkOptio
   const onPageHide = (): void => session.close();
   window.addEventListener('pagehide', onPageHide);
 
-  /** What the connection itself says (the relay only): it comes before the session's own line, except a refusal. */
-  const linkKey = (): StatusKey | undefined => {
-    const link = session.link();
-    if (link.trouble === 'full') return 'netplay.refused.full';
-    if (link.trouble === 'busy') return 'netplay.busy';
-    if (link.trouble === 'unreachable') return 'netplay.unreachable';
-    if (link.trouble === 'reconnecting' && link.state !== 'open') return 'netplay.reconnecting';
-    if (link.state === 'connecting') return 'netplay.connecting';
-    return undefined;
-  };
-
-  const statusKey = (nowMs: number): StatusKey | undefined => {
-    const shownFor = nowMs - statusSinceMs;
-    if (status !== 'refused') { const key = linkKey(); if (key) return key; }
-    switch (status) {
-      // A full room keeps asking (it frees up when a silent guest is replaced): say so while waiting. A host waiting
-      // for its guest shows the room code and the link to send (the UI reads them from `netplayShare`).
-      case 'waiting': return session.refusedReason() === 'full' ? 'netplay.refused.full' : session.role === 'host' ? 'netplay.waiting.share' : 'netplay.waiting';
-      case 'connected': return shownFor >= config.connectedNoticeMs ? undefined : session.resumed() ? 'netplay.back' : 'netplay.connected';
-      case 'left': return shownFor < config.leftNoticeMs ? 'netplay.left' : undefined;
-      case 'refused': return session.refusedReason() === 'timeout' ? 'netplay.refused.timeout' : 'netplay.refused.version';
-    }
-  };
+  const statusKey = (nowMs: number): StatusKey | undefined => netplayStatusKey(session, status, nowMs - statusSinceMs, config);
 
   return {
     ready: () => session.role === 'host' || session.world() !== null || session.status() === 'refused',

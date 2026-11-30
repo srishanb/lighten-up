@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { NETPLAY_CONFIG } from '../../config/netplay.config';
+import { NETPLAY_CONFIG as N } from '../../config/netplay.config';
 import { createWebSocketTransport, relayRoomUrl, type SocketLike } from '../netplay/websocket-transport';
 
 class FakeSocket implements SocketLike {
@@ -236,6 +237,51 @@ describe('relay transport: reconnecting', () => {
     expect(transport.state()).toBe('closed');
     expect(transport.trouble()).toBe('unreachable');
     expect(() => transport.send({ a: 1 })).not.toThrow();
+  });
+});
+
+describe('relay transport: who is in the room (QA round 2, should-fix 5 and 6)', () => {
+  it('counts the others in the room from the welcome and the joined and left notices', () => {
+    const h = harness();
+    expect(h.transport.others()).toBeNull();
+    h.last().open();
+    h.last().serverSends({ t: 'welcome', id: 'aaaa1111', key: 'K'.repeat(22), room: 'ROOM42', peers: [], max: 2 });
+    expect(h.transport.others()).toBe(0);
+    h.last().serverSends({ t: 'joined', id: 'bbbb2222' });
+    expect(h.transport.others()).toBe(1);
+    h.last().serverSends({ t: 'left', id: 'bbbb2222' });
+    expect(h.transport.others()).toBe(0);
+  });
+
+  it('left alone in a room it shared, it reconnects after aloneReconnectMs (another instance may hold the other player), then less often', () => {
+    const h = harness();
+    h.last().open();
+    h.last().serverSends({ t: 'welcome', id: 'aaaa1111', key: 'K'.repeat(22), room: 'ROOM42', peers: ['bbbb2222'], max: 2 });
+    h.last().serverSends({ t: 'left', id: 'bbbb2222' });
+    h.advance(N.aloneReconnectMs - 1);
+    expect(h.sockets.length).toBe(1);
+    h.advance(1);
+    expect(h.sockets.length).toBe(2);
+    expect(h.sockets[0]!.closedWith).toBe(1000);
+    h.last().open();
+    expect(h.last().messages()[0]).toEqual({ t: 'hi', resume: { id: 'aaaa1111', key: 'K'.repeat(22) } });
+    h.last().serverSends({ t: 'welcome', id: 'aaaa1111', key: 'K'.repeat(22), room: 'ROOM42', peers: [], max: 2 });
+    h.advance(N.aloneReconnectMs * 2 - 1);
+    expect(h.sockets.length).toBe(2);
+    h.advance(1);
+    expect(h.sockets.length).toBe(3);
+    // Someone is there: no more reconnecting.
+    h.last().open();
+    h.last().serverSends({ t: 'welcome', id: 'aaaa1111', key: 'K'.repeat(22), room: 'ROOM42', peers: ['bbbb2222'], max: 2 });
+    h.advance(N.aloneReconnectMs * 10);
+    expect(h.sockets.length).toBe(3);
+  });
+
+  it('never alone-reconnects in a room it has not shared (a host waiting for its first guest)', () => {
+    const h = harness();
+    h.last().open(); h.last().welcome();
+    h.advance(N.aloneReconnectMs * 10);
+    expect(h.sockets.length).toBe(1);
   });
 });
 

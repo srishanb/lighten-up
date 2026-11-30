@@ -120,7 +120,7 @@ describe('coming back as the same player', () => {
     assert.equal(relay.counts().players, 2);
   });
 
-  it('after a relay restart both players get their old ids back (the new relay knows no seat)', async () => {
+  it('after a relay restart nobody gets an old id back: the relay knows no seat, so both get new ids (the games re-pair by their own token)', async () => {
     const first = await relayFor();
     const port = first.relay.port();
     const a = await seated(port, 'RESTART');
@@ -132,10 +132,10 @@ describe('coming back as the same player', () => {
     relays.push(second.relay);
     const a2 = await seated(second.relay.port(), 'RESTART', { id: a.id, key: a.key });
     const b2 = await seated(second.relay.port(), 'RESTART', { id: b.id, key: b.key });
-    assert.equal(a2.id, a.id);
-    assert.equal(b2.id, b.id);
+    assert.notEqual(a2.id, a.id);
+    assert.notEqual(b2.id, b.id);
     a2.send({ n: 3 });
-    assert.equal((await b2.waitFor((m) => m.t === 'msg')).from, a.id);
+    assert.equal((await b2.waitFor((m) => m.t === 'msg')).from, a2.id);
   });
 });
 
