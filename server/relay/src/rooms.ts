@@ -3,23 +3,30 @@
  * when someone joins or leaves. No sockets here (relay.ts wires them in), so the rules can be tested on their own.
  *
  * Seats and coming back: each player gets a seat with a short id and a secret key (sent only to that player). A
- * player whose connection drops (a network change, Cloud Run's 60-minute cut) reconnects with its id and key and gets
- * the same seat back, so the other game sees the same player and picks up where it was. A seat whose connection is
- * gone does not hold a place: a reloaded page (a new player) can still join a room of two. After a relay restart no
- * seat is known, so a player asking for its old id gets it (ids are random and seen only by that room's players).
+ * player whose connection drops (a network change, Cloud Run's 60-minute cut) reconnects with its id and key within
+ * `seatGraceMs` and gets the same seat back, so the other game sees the same player and picks up where it was.
+ *
+ * Nobody is ever given another player's id: an id is granted only to the connection that presents that seat's key.
+ * An id the relay does not hold (after a restart, or a made-up one) gets a new id instead; the two games then know
+ * each other again by a token in their own handshake (src/game/netplay/session.ts), not by the relay's id.
+ *
+ * A seat whose connection is gone holds no place among the players (a reloaded page can still join a room of two),
+ * but it is kept for `seatGraceMs` whatever else joins and leaves. A room keeps at most `maxPlayers * 3` seats; past
+ * that, a newcomer is told the room is full until an absent seat's time runs out. So someone who knows a room code can
+ * fill an empty place or keep newcomers out for a while; they can never take an absent player's id or read the key.
  * When the last connection of a room goes, the room and its seats are forgotten.
  */
 import { randomBytes } from 'node:crypto';
 import type { RelayConfig } from './config.ts';
 import { CLOSE, forwarded, type Hello } from './wire.ts';
 
-/** One open connection, as the rooms see it. */
+/** One open connection, as the rooms see it. `send` returns false when the message was dropped (the budget). */
 export interface Connection {
-  send(text: string): void;
+  send(text: string, droppable: boolean): boolean;
   close(code: number, reason: string): void;
 }
 
-interface Seat { id: string; key: string; live: Connection | null }
+interface Seat { id: string; key: string; live: Connection | null; leftAtMs: number }
 interface Room { seats: Map<string, Seat> }
 
 export type Admission =
@@ -29,8 +36,8 @@ export type Admission =
 export interface Rooms {
   /** Seat a connection in room `code` (creating the room), or say why not. */
   admit(code: string, hello: Hello, connection: Connection): Admission;
-  /** Hand a game message from `id` to everyone else in the room. */
-  forward(code: string, id: string, text: string): void;
+  /** Hand a game message from `id` to everyone else in the room; returns how many copies were dropped. */
+  forward(code: string, id: string, text: string): number;
   /** `connection` closed: free its seat (only if it still holds it) and tell the others. */
   leave(code: string, id: string, connection: Connection): void;
   /** Close every connection with `code` and `reason` and forget every room (shutdown). */
@@ -48,20 +55,21 @@ function newId(): string {
 }
 const newKey = (): string => randomBytes(16).toString('base64url');
 
-export function createRooms(config: Pick<RelayConfig, 'maxPlayers' | 'maxRooms'>): Rooms {
+export function createRooms(config: Pick<RelayConfig, 'maxPlayers' | 'maxRooms' | 'seatGraceMs'>, now: () => number = Date.now): Rooms {
   const rooms = new Map<string, Room>();
-  /** Seats kept per room, live or not: old seats of players who never came back are forgotten past it. */
-  const maxSeats = config.maxPlayers * 4;
+  /** Seats kept per room, live or absent. */
+  const maxSeats = config.maxPlayers * 3;
 
   const live = (room: Room): Seat[] => [...room.seats.values()].filter((seat) => seat.live !== null);
-  const tell = (room: Room, except: string, text: string): void => {
-    for (const seat of room.seats.values()) if (seat.id !== except && seat.live) seat.live.send(text);
+  const tell = (room: Room, except: string, text: string, droppable: boolean): number => {
+    let dropped = 0;
+    for (const seat of room.seats.values()) if (seat.id !== except && seat.live && !seat.live.send(text, droppable)) dropped++;
+    return dropped;
   };
-  const forgetOldSeats = (room: Room): void => {
-    for (const seat of room.seats.values()) {
-      if (room.seats.size <= maxSeats) break;
-      if (!seat.live) room.seats.delete(seat.id);
-    }
+  /** Absent seats whose grace time is over are forgotten (only time frees a seat, never another connection). */
+  const expire = (room: Room): void => {
+    const t = now();
+    for (const seat of [...room.seats.values()]) if (!seat.live && t - seat.leftAtMs > config.seatGraceMs) room.seats.delete(seat.id);
   };
 
   return {
@@ -71,42 +79,43 @@ export function createRooms(config: Pick<RelayConfig, 'maxPlayers' | 'maxRooms'>
         if (rooms.size >= config.maxRooms) return { ok: false, code: CLOSE.busy, reason: 'relay busy' };
         room = { seats: new Map() };
       }
+      expire(room);
       const wanted = hello.resume;
       const old = wanted ? room.seats.get(wanted.id) : undefined;
-      // The same player coming back (same id and key), or asking for an id this relay does not know (after a restart).
-      const returning = wanted !== null && (old ? old.key === wanted.key : true);
-      const others = live(room).filter((seat) => !(returning && seat.id === wanted!.id));
+      // Only the holder of that seat's key gets the seat back. Anything else is a new player with a new id.
+      const returning = old !== undefined && wanted !== null && old.key === wanted.key;
+      const others = live(room).filter((seat) => !(returning && seat === old));
       if (others.length >= config.maxPlayers) return { ok: false, code: CLOSE.roomFull, reason: 'room full' };
+      if (!returning && room.seats.size >= maxSeats) return { ok: false, code: CLOSE.roomFull, reason: 'room full' };
       rooms.set(code, room);
       let seat: Seat;
       if (returning) {
-        seat = old ?? { id: wanted!.id, key: wanted!.key, live: null };
+        seat = old;
         // Its old connection may not have noticed it is gone yet: the new one takes over.
         if (seat.live && seat.live !== connection) seat.live.close(CLOSE.goingAway, 'replaced by a new connection');
-        room.seats.delete(seat.id); // re-inserted below, so the oldest seats are the ones forgotten first
       } else {
         let id = newId();
         while (room.seats.has(id)) id = newId();
-        seat = { id, key: newKey(), live: null };
+        seat = { id, key: newKey(), live: null, leftAtMs: 0 };
+        room.seats.set(id, seat);
       }
       const wasLive = seat.live !== null;
       seat.live = connection;
-      room.seats.set(seat.id, seat);
-      forgetOldSeats(room);
-      if (!wasLive) tell(room, seat.id, JSON.stringify({ t: 'joined', id: seat.id }));
+      if (!wasLive) tell(room, seat.id, JSON.stringify({ t: 'joined', id: seat.id }), false);
       return { ok: true, id: seat.id, key: seat.key, peers: others.map((other) => other.id) };
     },
     forward(code, id, text) {
       const room = rooms.get(code);
-      if (room) tell(room, id, forwarded(id, text));
+      return room ? tell(room, id, forwarded(id, text), true) : 0;
     },
     leave(code, id, connection) {
       const room = rooms.get(code);
       const seat = room?.seats.get(id);
       if (!room || !seat || seat.live !== connection) return;
       seat.live = null;
+      seat.leftAtMs = now();
       if (live(room).length === 0) { rooms.delete(code); return; }
-      tell(room, id, JSON.stringify({ t: 'left', id }));
+      tell(room, id, JSON.stringify({ t: 'left', id }), false);
     },
     closeAll(code, reason) {
       for (const room of rooms.values()) for (const seat of room.seats.values()) seat.live?.close(code, reason);
