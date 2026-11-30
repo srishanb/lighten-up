@@ -234,7 +234,8 @@ host's address bar keeps the room code and the climb's seed, so the new page bui
 host went quiet or said goodbye keeps asking (quickly for ten seconds, then every three seconds, for ten minutes). Each
 player stays where they were; the host starts its run again from the ground, as a reload always does. If the host comes
 back in a different climb (a changed link), the guest is told to open the host's new link. A tab keeps its place in
-the relay's room for as long as it is open, so even many quick reloads in a row never lock a player out. The token
+the relay's room for as long as it is open, so many quick reloads in a row do not lock a player out (unless the browser
+blocks session storage, where five quick reloads can keep newcomers out for up to two minutes). The token
 each game sends in its handshake is heard by anyone in the room, so it is honoured only once the player it names has
 gone quiet (after a relay restart); a page that repeats it while that player is playing is treated as a stranger.
 

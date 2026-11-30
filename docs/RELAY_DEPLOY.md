@@ -58,7 +58,8 @@ every kind of answer together: game messages, its own messages, pings, the answe
 answers to plain web requests (`/health`, unknown paths); a malformed request gets no answer at all.
 `RELAY_EGRESS_BYTES_PER_SECOND` is 256 KiB a second by default, plus a one-off burst of 2 MiB, and the relay counts
 80 bytes of network headers with every frame. When it is spent it drops game messages (states come again many times a
-second, and the game resends what must arrive) and does not answer new connections or requests; it never closes an
+second, and the game resends what must arrive for up to 8 seconds, then gives that event up) and does not answer new
+connections or requests; it never closes an
 honest player for it. Ten pairs of honest play use about 94 KB a second, about a third of the budget. So what the
 relay process sends, whatever its clients do, is at most (measured at the operating system's socket writes by QA and
 by the tests):
@@ -209,7 +210,8 @@ server. Still trying…". Two windows on one computer still work with `&local=1`
 - A new deploy, or Cloud Run moving the instance, ends every room; both games reconnect under new ids and know each
   other again by the token in their handshake, so they carry on as the same two players.
 - A tab keeps its seat (id and secret key) in the browser's session storage for as long as it is open, so a reload
-  comes back as the same seat; any number of quick reloads never fills the room.
+  comes back as the same seat, and quick reloads do not fill the room. In a browser that blocks session storage each
+  reload is a new seat: after five quick reloads the room can refuse newcomers for up to two minutes.
 - If the host reloads its page or reopens its link, the guest finds it again by itself (the host's address keeps the
   room and the climb). A guest whose link names a room nobody hosts is told so.
 - The per-address cap trusts the last `X-Forwarded-For` entry. On a plain `run.app` address that is what Google's
@@ -221,9 +223,14 @@ server. Still trying…". Two windows on one computer still work with `&local=1`
   browser cannot tell why, so that player sees "Cannot reach the game server. Still trying…" and gets in a few seconds
   after another page from the same address closes. A dead connection can hold its place for up to 40 s (two
   heartbeats).
-- Availability is not promised: a few addresses opening and closing connections can fill all 10 rooms and spend the
-  budget, and honest newcomers then get "The game server is busy" or no answer. The cost stays bounded as above; only
-  deleting the service, or lowering the limits, stops someone determined.
+- Availability is not promised. Plain web requests and refused connections spend the same budget as the games'
+  messages, so a single address that floods the relay can disturb every game in progress, not only newcomers. Measured
+  by QA with 10 pairs playing while one client looped `/health` for 25 s: 30% of position updates dropped, 32 of 360
+  wax pickups never arrived, and `/health` itself did not answer for 23 s; nobody was disconnected. A few addresses
+  opening and closing connections can also fill all 10 rooms, and honest newcomers then get "The game server is busy"
+  or no answer. The cost stays bounded as above; only deleting the service, or lowering the limits, stops someone
+  determined.
+- An uptime check must use `GET /health`: `HEAD /health` answers 404.
 
 ## What is still unverified
 

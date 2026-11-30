@@ -47,7 +47,7 @@ player's seat for `RELAY_SEAT_GRACE_MS` (2 minutes) whatever else joins and leav
 newcomer is told the room is full until an absent seat's time runs out). A seat is given back only to the holder of its
 key; an id the relay does not hold, with any key, gets a new id. A seat whose connection is gone holds no place among
 the players. The game keeps its seat's id and key in the tab's `sessionStorage`, so a reloaded page asks for its own
-seat back instead of taking a new one (any number of quick reloads never fills the room). A connection whose seat
+seat back instead of taking a new one (quick reloads do not fill the room, unless the browser blocks session storage). A connection whose seat
 another connection took with the key (a copied tab) is closed with 4009 and comes back as a new seat. After a relay
 restart no seat is known: both players get new ids, and the games know each other again by the player token in their
 own handshake (protocol 4), honoured only once the old id has gone quiet.
