@@ -34,8 +34,8 @@ export const CLOSE = {
   tooFast: 4008,
 } as const;
 
-/** Room codes: letters, digits, `-` and `_`, 3 to 32 characters (the game makes 6 from an unambiguous alphabet). */
-export const ROOM_CODE = /^[A-Za-z0-9_-]{3,32}$/;
+/** Room codes: letters, digits, `-` and `_`, 1 to 32 characters, the same rule as the game (which makes 6 from an unambiguous alphabet). */
+export const ROOM_CODE = /^[A-Za-z0-9_-]{1,32}$/;
 /** Player ids the relay hands out: 8 lowercase letters and digits. */
 export const PLAYER_ID = /^[a-z0-9]{8}$/;
 /** Resume keys: 22 characters of base64url (128 random bits). */

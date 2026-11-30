@@ -38,13 +38,14 @@ describe('message format', () => {
     expect(parseEnvelope(structuredClone(good))).toEqual({ ok: true, envelope: good });
   });
 
-  it('the switch is off unless it names a role and a valid room', () => {
+  it('the switch is off unless it names a role and a valid room (phase B: a host without a room gets a new code)', () => {
     expect(readNetplaySwitch('')).toBeNull();
-    expect(readNetplaySwitch('?mp=host')).toBeNull();
+    expect(readNetplaySwitch('?mp=join')).toBeNull();
     expect(readNetplaySwitch('?mp=host&room=a b')).toBeNull();
     expect(readNetplaySwitch('?mp=watch&room=t1')).toBeNull();
-    expect(readNetplaySwitch('?mp=host&room=t1')).toEqual({ role: 'host', room: 't1' });
-    expect(readNetplaySwitch('?mp=join&room=t1&seed=4')).toEqual({ role: 'guest', room: 't1' });
+    expect(readNetplaySwitch('?mp=host&room=t1')).toMatchObject({ role: 'host', room: 't1', roomMade: false });
+    expect(readNetplaySwitch('?mp=join&room=t1&seed=4')).toMatchObject({ role: 'guest', room: 't1' });
+    expect(readNetplaySwitch('?mp=host')).toMatchObject({ role: 'host', roomMade: true });
   });
 
   it('the build fingerprint changes with the world config', () => {

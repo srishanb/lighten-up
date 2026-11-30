@@ -33,7 +33,7 @@ development builds only) and open the join link it shows in a second browser pro
 ## How a game talks to it
 
 1. Connect to `wss://<relay>/play?room=CODE`. The room is a query parameter, not part of the path, because Cloud Run
-   reserves some paths that end in `z`. A code is 3 to 32 letters, digits, `-` or `_`.
+   reserves some paths that end in `z`. A code is 1 to 32 letters, digits, `-` or `_`.
 2. Send a hello first: `{"t":"hi"}`, or `{"t":"hi","resume":{"id":"<id>","key":"<key>"}}` to come back as the same
    player after a dropped connection.
 3. The relay answers `{"t":"welcome","id","key","room","peers":[...],"max"}`. Keep `id` and `key` (in memory) for
