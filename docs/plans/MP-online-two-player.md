@@ -125,3 +125,16 @@ the final check (`_agents_workspace/06_game-qa_netplay_final.md`):
 - A rider on the head of a candle that stands on a moving ledge can fall when the carrier pauses for 0.7 to 1 s.
 - A real connection can lose and reorder messages and anyone in the room can speak: resend and identity belong to
   the transport (see the phase B notes in `_agents_workspace/04_game-qa_netplay_findings.md`).
+
+## Phase B: the owner's choice (30 Nov 2026, Decision D-38b)
+
+Option 2, our own relay, hosted on Google Cloud Run in the owner's account. Started on branch `claude/netplay-relay`.
+
+- The relay lives in `server/relay/` with its own `package.json` and lockfile, so the game's dependencies do not
+  change; the game uses the browser's own `WebSocket`.
+- One Cloud Run instance at most, so both players of a room always meet on the same instance; rooms are held in
+  memory only.
+- The owner deploys from Cloud Shell with the commands in `docs/RELAY_DEPLOY.md` and gives the lead the service's
+  address; the lead sets it in `src/config/netplay.config.ts`.
+- Still open for the owner: the wording of the rule 3 exception in `AGENTS.md` (needed before this reaches `main`),
+  and whether a climb should hold more than two players.
