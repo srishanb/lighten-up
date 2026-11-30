@@ -51,6 +51,8 @@ export interface ContactArbiter {
   receive(event: Outgoing, sentMs: number, nowMs: number): void;
   /** How many knocks this candle has taken (for tests and the dev readout). */
   knocksTaken(): number;
+  /** Knocks received and not yet applied (at most 16; for tests). */
+  waitingKnocks(): number;
 }
 
 /** A knock's change of speed, clamped to `maxImpulse` in length. */
@@ -121,5 +123,6 @@ export function createContactArbiter(rules: VersusConfig, body: { width: number;
       }
     },
     knocksTaken: () => taken,
+    waitingKnocks: () => waiting.length,
   };
 }
