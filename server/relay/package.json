@@ -1,0 +1,24 @@
+{
+  "name": "lighten-up-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The WebSocket room relay for Lighten Up's two-player climb (Decision D-38b)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "check": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/ws": "8.18.2",
+    "typescript": "7.0.2"
+  }
+}

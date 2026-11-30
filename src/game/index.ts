@@ -13,6 +13,12 @@ import type { SectionData } from '../shared/contracts/content';
 import type { EffectRule } from '../shared/contracts/effects';
 import type { EventBus } from '../shared/contracts/events';
 import type { EndlessConfig } from '../config/endless.config';
+import { ENDLESS_PIECES_CONFIG } from '../config/endless-pieces.config';
+import { NETPLAY_CONFIG } from '../config/netplay.config';
+import { buildId } from './netplay/build-id';
+import { createNetplaySessionFor } from './netplay/connect';
+import type { NetplaySession } from './netplay/session';
+import type { NetplaySwitch } from './netplay/switch';
 import { BootScene } from './scenes/boot-scene';
 import { ClimbScene } from './scenes/climb-scene';
 import { EndlessScene } from './scenes/endless-scene';
@@ -36,7 +42,29 @@ export interface GameDeps {
    * Set to play the endless, generated climb instead of the authored sections (game-only variant).
    * `seed` picks the climb; `fixedSeed` keeps it for every run; `bot` is the development route bot.
    */
-  endless?: { config: EndlessConfig; seed: number; fixedSeed: boolean; bot: boolean; startChunk?: number; startFuel?: number; startShaken?: number };
+  endless?: { config: EndlessConfig; seed: number; fixedSeed: boolean; bot: boolean; startChunk?: number; startFuel?: number; startShaken?: number;
+    /** Prototype switch: wall slide and wall jump pieces (`?walls=1`, Decision D-37). */
+    walls?: boolean;
+    /** Two-player climb (`?mp=host|join`, Decision D-38): role, room and connection (netplay/switch.ts). Absent: solo. */
+    netplay?: NetplaySwitch };
+}
+
+/**
+ * The two-player session for the endless climb (netplay/connect.ts): through the relay (two laptops) or
+ * `BroadcastChannel` (two windows of one browser). Undefined when the switch is off: then the climb is solo and no
+ * connection of any kind is made.
+ */
+function createSession(deps: GameDeps): NetplaySession | undefined {
+  const endless = deps.endless;
+  if (!endless?.netplay) return undefined;
+  const choice = endless.netplay;
+  // The host's room code and join link go to the status line (the UI lane shows them while it waits).
+  if (choice.role === 'host') deps.stores.snapshot.set({ ...deps.stores.snapshot.get(), netplayShare: { room: choice.room, joinUrl: choice.joinUrl } });
+  return createNetplaySessionFor({
+    choice, config: NETPLAY_CONFIG, gameConfig: deps.gameConfig, candleSeed: deps.candleSeed ?? 0,
+    build: buildId(deps.gameConfig, endless.config, ENDLESS_PIECES_CONFIG),
+    world: { seed: endless.seed, walls: endless.walls === true },
+  });
 }
 
 export function createGame(deps: GameDeps): Phaser.Game {
@@ -57,6 +85,8 @@ export function createGame(deps: GameDeps): Phaser.Game {
         startChunk: deps.endless.startChunk,
         startFuel: deps.endless.startFuel,
         startShaken: deps.endless.startShaken,
+        walls: deps.endless.walls,
+        netplay: createSession(deps),
       })
     : new ClimbScene({
         startAt: deps.startAt,

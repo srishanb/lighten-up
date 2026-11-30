@@ -30,6 +30,8 @@ import { mountCandleEmblem } from './game/candle/emblem';
 import { mountWaxBall } from './game/candle/wax-ball';
 import { mountRunCandle } from './game/candle/run-candle';
 import { createGame } from './game/index';
+import { netplaySwitchProblem, readNetplaySwitch } from './game/netplay/switch';
+import { NETPLAY_CONFIG } from './config/netplay.config';
 import { createEventBus } from './shared/bus';
 import type { Stores } from './shared/contracts/app';
 import type { WorldViewSnapshot } from './shared/contracts/world-view';
@@ -76,11 +78,22 @@ const signal = createStillSignal(SIGNAL_CONFIG.neutralIntensity);
 
 // Endless is the default. `?seed=<number>` replays one climb; `?bot=1` (development only) lets the route bot play.
 const classic = testing || query.get('climb') === 'classic';
+const netplayChoice = readNetplaySwitch(location.search, { dev: import.meta.env.DEV, relayUrl: NETPLAY_CONFIG.relayUrl, pageUrl: location.origin + location.pathname });
 const seedText = query.get('seed');
 const fixedSeed = seedText !== null && /^\d{1,10}$/.test(seedText);
+// Drawn only for the endless climb, exactly where it was drawn before (classic play draws no seed here).
+const firstSeed = classic ? 0 : fixedSeed ? Number(seedText) >>> 0 : pickCandleSeed('', false);
+// A host's room code and climb go into the address bar, so a reload (or reopening the link) is the same room and the
+// same world, and the guest picks up with it (Decision D-38b, QA round 2).
+if (netplayChoice?.role === 'host' && !classic && (netplayChoice.roomMade || !fixedSeed)) {
+  const withRoom = new URLSearchParams(location.search);
+  withRoom.set('room', netplayChoice.room);
+  withRoom.set('seed', String(firstSeed));
+  history.replaceState(history.state, '', `${location.pathname}?${withRoom.toString()}${location.hash}`);
+}
 const endless = classic ? undefined : {
   config: ENDLESS_CONFIG,
-  seed: fixedSeed ? Number(seedText) >>> 0 : pickCandleSeed('', false),
+  seed: firstSeed,
   fixedSeed,
   bot: import.meta.env.DEV && query.has('bot'),
   // Development only: `?startChunk=4` starts higher up, to look at a later part of the climb.
@@ -89,7 +102,17 @@ const endless = classic ? undefined : {
   // Development only: `?shaken=0.8` starts the first run with a shaken candle, to look at the forest turning.
   startShaken: import.meta.env.DEV && query.has('shaken') ? Math.max(0, Math.min(1, Number(query.get('shaken')) || 0)) : undefined,
   startChunk: import.meta.env.DEV ? Math.max(0, Math.min(500, Math.floor(Number(query.get('startChunk')) || 0))) : 0,
+  // Prototype switch, in production builds too (the owner tries it on the preview): `?walls=1` adds wall slide and
+  // wall jump pieces (Decision D-37). Such a run never saves a best height.
+  walls: query.get('walls') === '1',
+  // Two-player climb, in production builds too (Decision D-38, D-38b): `?mp=host` (a room code is made) or
+  // `?mp=join&room=CODE`; through the relay once `relayUrl` is set, else two windows of one browser. Without `mp`
+  // nothing here runs and the game makes no connection. Such a run never saves a best.
+  netplay: netplayChoice ?? undefined,
 };
+
+// A two-player link with no valid room plays alone; the status line says why instead of nothing.
+if (!classic && netplaySwitchProblem(location.search) !== null) stores.snapshot.set({ ...stores.snapshot.get(), netplayKey: 'netplay.badLink' });
 
 // One candle seed for the first run: the menu emblem and the player are the same candle.
 const candleSeed = pickCandleSeed(window.location.search, import.meta.env.DEV);
