@@ -51,7 +51,9 @@ export interface NetplayConfig {
   /**
    * When this game's physics steps are more than this far apart in shared time (ms), it was not stepping (a pause, a hidden
    * tab, a long hitch): the world time is set to the shared clock at once instead of nudged, even below `worldTimeSnapMs`.
-   * Above a frame at 30 fps, so ordinary frames never count.
+   * Steps stay one step (8.3 ms) apart within and across ordinary frames, so this fires on pauses and hitches only. A
+   * frame too slow for the scene's 8-step cap (about 67 ms or more) drops time and sets the clock the same way
+   * (`WorldTimeFollower.resumeNext`), so a slow machine never falls behind.
    */
   worldTimeResumeGapMs: number;
   /** How long the status line shows "connected" and "the other player left" (ms). Waiting shows until it ends. */
@@ -106,7 +108,7 @@ export const NETPLAY_CONFIG: NetplayConfig = {
   guestSpawnOffsetPx: 48,
   worldTimeSlewMs: 0.5, // 0.5 ms per 8.3 ms step: a moving ledge drifts back into line without a visible jerk
   worldTimeSnapMs: 1000,
-  worldTimeResumeGapMs: 50, // a frame at 20 fps: slower than that is a hitch, and setting the clock then is what the nudge was after
+  worldTimeResumeGapMs: 50, // six missed steps: a pause or a hitch, and setting the clock then is what the nudge was after
   connectedNoticeMs: 4000,
   leftNoticeMs: 6000,
   maxRemoteWax: 4096,

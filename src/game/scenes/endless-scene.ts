@@ -468,7 +468,11 @@ export class EndlessScene extends Phaser.Scene {
     }
 
     // Only the 'playing' phase steps; pause, menu and the end screen freeze the body.
-    this.accumulatorMs = running() ? Math.min(this.accumulatorMs + deltaMs, stepMs * MAX_STEPS_PER_FRAME) : 0;
+    const wantedMs = this.accumulatorMs + deltaMs;
+    this.accumulatorMs = running() ? Math.min(wantedMs, stepMs * MAX_STEPS_PER_FRAME) : 0;
+    // Two-player climb: a frame too slow for its steps drops time; the world clock then catches up at once, as after a
+    // pause, so moving ledges stay where the other game shows them (netplay/shared-clock.ts `resumeNext`).
+    if (this.net && running() && wantedMs > stepMs * MAX_STEPS_PER_FRAME) this.net.timeDropped();
     while (this.accumulatorMs >= stepMs && running()) {
       this.accumulatorMs -= stepMs;
       // In a two-player climb moving ledges follow the shared clock, so both players see them in the same place.

@@ -52,6 +52,8 @@ export interface NetplayLink {
    * far it really moved (moving ledges carry their riders by that).
    */
   worldTime(currentMs: number, stepMs: number, behindMs: number): { timeMs: number; deltaMs: number };
+  /** This frame dropped time (its steps were capped): the next step's world time is set to the shared clock. */
+  timeDropped(): void;
   beforeStep(state: PlayerState, behindMs: number): ReturnType<ReturnType<typeof createVersusClient>['beforeStep']>;
   afterStep(state: PlayerState, input: PlayerInput, crumbleBefore: CrumbleState, crumbleAfter: CrumbleState): void;
   /** This candle picked up these drops, which gave `fuelGained01` in all. */
@@ -113,6 +115,7 @@ export function createNetplayLink(scene: Phaser.Scene, options: NetplayLinkOptio
     spawnOffsetX: () => (session.role === 'guest' ? config.guestSpawnOffsetPx : 0),
     worldTime: (currentMs, stepMs, behindMs) =>
       worldClock.next(currentMs, stepMs, session.nowMs() - behindMs),
+    timeDropped: () => worldClock.resumeNext(),
     beforeStep: (state, behindMs) => client.beforeStep(state, session.nowMs() - behindMs),
     afterStep: (state, input, before, after) => client.afterStep(state, input, before, after),
     waxTaken(dropIds, fuelGained01) {
