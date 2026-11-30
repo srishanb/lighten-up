@@ -81,6 +81,10 @@ export function createVersusClient(session: NetplaySession, gameConfig: GameConf
   const claims: WaxClaims = createWaxClaims(role, netplay.maxRemoteWax);
   let run = 0;
   let last: { x: number; y: number } | null = null;
+  /** What the other candle stood on at the latest step, to tell its own ledge carrying it from a teleport. */
+  let lastFooting: { platformId: string | null; grounded: boolean; run: number } | null = null;
+  /** How far its ledge has carried its head beyond what one step may carry a rider: carried over the next steps. */
+  let carryOwed = { dx: 0, dy: 0 };
   let anchor01 = 0, anchorAtMs = Number.NEGATIVE_INFINITY;
   /** The other candle's centre x at the latest step, so this candle's report can say where on its head it stands. */
   let headX: number | null = null;
@@ -94,7 +98,7 @@ export function createVersusClient(session: NetplaySession, gameConfig: GameConf
   /** The other body at `atMs`; `commit` (physics steps only) moves the blend and the carry forward. */
   function bodyAt(atMs: number, me: PlayerState, commit: boolean): { other: OtherBody; shown: BodyState } | null {
     const shown = session.status() === 'connected' ? session.remote(atMs) : null;
-    if (!shown) { if (commit) { last = null; headX = null; } return null; }
+    if (!shown) { if (commit) { last = null; headX = null; lastFooting = null; carryOwed = { dx: 0, dy: 0 }; } return null; }
     const b = shown.body;
     // While it rides this candle, it is drawn and felt on this candle's real head, not where it saw the head.
     const rides = b.platformId === myHead;
@@ -103,8 +107,26 @@ export function createVersusClient(session: NetplaySession, gameConfig: GameConf
     const anchoredX = me.x + (b.rideOffsetX ?? 0), anchoredY = me.y - body.height;
     const x = b.x + (anchoredX - b.x) * blend, y = b.y + (anchoredY - b.y) * blend;
     const step = last ? { dx: x - last.x, dy: y - last.y } : { dx: 0, dy: 0 };
-    const moved = Math.hypot(step.dx, step.dy) <= carryLimit ? step : { dx: 0, dy: 0 };
-    if (commit) { anchor01 = blend; anchorAtMs = atMs; last = { x, y }; headX = x; }
+    // Standing on the same ledge, same run, at both steps: its ledge moved it (after the other player paused, its ledge
+    // is set to the shared clock at once). The head's move is then carried at most `carryLimit` a step until caught
+    // up, so a rider stays on. Anything else beyond the limit is a teleport and carries nobody (Decision D-38a).
+    const ownLedge = lastFooting !== null && lastFooting.grounded && b.grounded && b.platformId !== null && !isHeadId(b.platformId)
+      && b.platformId === lastFooting.platformId && b.run === lastFooting.run;
+    let moved = { dx: 0, dy: 0 }, owed = { dx: 0, dy: 0 };
+    if (ownLedge) {
+      const want = { dx: step.dx + carryOwed.dx, dy: step.dy + carryOwed.dy };
+      const length = Math.hypot(want.dx, want.dy);
+      if (length <= netplay.snapPx) {
+        const share = length > carryLimit ? carryLimit / length : 1;
+        moved = { dx: want.dx * share, dy: want.dy * share };
+        owed = { dx: want.dx - moved.dx, dy: want.dy - moved.dy };
+      }
+    } else if (Math.hypot(step.dx, step.dy) <= carryLimit) moved = step;
+    if (commit) {
+      anchor01 = blend; anchorAtMs = atMs; last = { x, y }; headX = x;
+      lastFooting = { platformId: b.platformId, grounded: b.grounded, run: b.run };
+      carryOwed = owed;
+    }
     return { other: { id: otherRole, x, y, vx: b.vx, vy: b.vy, width: body.width, height: body.height, grounded: b.grounded,
       ...moved, ridesMe: rides, tieSide: role === 'host' ? -1 : 1 }, shown: { ...b, x, y } };
   }
