@@ -19,8 +19,9 @@ import type { GameConfig } from '../../shared/contracts/config';
 /**
  * Bump when a message changes shape or meaning. Two games with different versions do not play together.
  * 2: bounded fields, the `sync` event, handshake resends, a knock stamped with its contact time.
+ * 3: phase B (the relay): a sender is who the relay says, a hello is ignored past the handshake, states are rounded.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 export type Role = 'host' | 'guest';
 
@@ -302,7 +303,20 @@ function message(r: Reader, value: unknown): Message | null {
   }
 }
 
-/** Check raw data from a transport against `limits` (the local game's own). Never throws. */
+/** Freeze a value the parser built, all the way down: what it hands the game cannot be changed after the check. */
+function deepFreeze<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    for (const inner of Object.values(value)) deepFreeze(inner);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+/**
+ * Check raw data from a transport against `limits` (the local game's own). Never throws. The envelope it returns is
+ * built field by field from the table's reads and frozen: the only way received data reaches the game. Nothing
+ * outside this file reads the raw data (a test scans netplay/ for it).
+ */
 export function parseEnvelope(raw: unknown, limits: MessageLimits = DEFAULT_LIMITS): Parsed {
   if (!isObject(raw) || !str(raw.from) || !str(raw.to)) return { ok: false, reason: 'malformed' };
   if (raw.v !== PROTOCOL_VERSION) {
@@ -310,8 +324,24 @@ export function parseEnvelope(raw: unknown, limits: MessageLimits = DEFAULT_LIMI
     return { ok: false, reason: 'version', from: raw.from, type };
   }
   const msg = message(reader(limits), raw.msg);
-  return msg ? { ok: true, envelope: { v: PROTOCOL_VERSION, from: raw.from, to: raw.to, msg } } : { ok: false, reason: 'malformed' };
+  return msg ? { ok: true, envelope: deepFreeze({ v: PROTOCOL_VERSION, from: raw.from, to: raw.to, msg }) } : { ok: false, reason: 'malformed' };
 }
+
+/** `value` rounded to `places` decimals (a finite number stays finite; JSON then writes it short). */
+const round = (value: number, places: number): number => { const k = 10 ** places; return Math.round(value * k) / k; };
+
+/**
+ * A candle's state as sent: positions and speeds to 1/100 px, fractions to 1/1000. JSON writes a double with up to 17
+ * digits, so this cuts a state by about a third (measured through the relay); the other game shows the candle a
+ * hundredth of a pixel off at most. Only what is sent changes: this game's own candle keeps every digit.
+ */
+export function roundBodyForWire(body: BodyState): BodyState {
+  return { ...body, x: round(body.x, 2), y: round(body.y, 2), vx: round(body.vx, 2), vy: round(body.vy, 2), charge01: round(body.charge01, 3),
+    fuel01: round(body.fuel01, 3), ...(body.rideOffsetX !== undefined ? { rideOffsetX: round(body.rideOffsetX, 2) } : {}) };
+}
+
+/** A shared time as sent: to 1/100 ms. */
+export const roundTimeForWire = (ms: number): number => round(ms, 2);
 
 /** Wrap a message for sending. */
 export const envelope = (from: string, to: string, msg: Message): Envelope => ({ v: PROTOCOL_VERSION, from, to, msg });

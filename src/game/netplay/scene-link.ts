@@ -52,6 +52,8 @@ export interface NetplayLink {
    * far it really moved (moving ledges carry their riders by that).
    */
   worldTime(currentMs: number, stepMs: number, behindMs: number): { timeMs: number; deltaMs: number };
+  /** This frame dropped time (its steps were capped): the next step's world time is set to the shared clock. */
+  timeDropped(): void;
   beforeStep(state: PlayerState, behindMs: number): ReturnType<ReturnType<typeof createVersusClient>['beforeStep']>;
   afterStep(state: PlayerState, input: PlayerInput, crumbleBefore: CrumbleState, crumbleAfter: CrumbleState): void;
   /** This candle picked up these drops, which gave `fuelGained01` in all. */
@@ -64,8 +66,8 @@ export interface NetplayLink {
   destroy(): void;
 }
 
-type StatusKey = 'netplay.waiting' | 'netplay.connected' | 'netplay.back' | 'netplay.left' | 'netplay.refused.version' | 'netplay.refused.full'
-  | 'netplay.refused.timeout';
+type StatusKey = 'netplay.waiting' | 'netplay.waiting.share' | 'netplay.connected' | 'netplay.back' | 'netplay.left' | 'netplay.refused.version'
+  | 'netplay.refused.full' | 'netplay.refused.timeout' | 'netplay.connecting' | 'netplay.reconnecting' | 'netplay.unreachable' | 'netplay.busy';
 
 export function createNetplayLink(scene: Phaser.Scene, options: NetplayLinkOptions): NetplayLink {
   const { session, gameConfig, config, stores } = options;
@@ -83,11 +85,24 @@ export function createNetplayLink(scene: Phaser.Scene, options: NetplayLinkOptio
   const onPageHide = (): void => session.close();
   window.addEventListener('pagehide', onPageHide);
 
+  /** What the connection itself says (the relay only): it comes before the session's own line, except a refusal. */
+  const linkKey = (): StatusKey | undefined => {
+    const link = session.link();
+    if (link.trouble === 'full') return 'netplay.refused.full';
+    if (link.trouble === 'busy') return 'netplay.busy';
+    if (link.trouble === 'unreachable') return 'netplay.unreachable';
+    if (link.trouble === 'reconnecting' && link.state !== 'open') return 'netplay.reconnecting';
+    if (link.state === 'connecting') return 'netplay.connecting';
+    return undefined;
+  };
+
   const statusKey = (nowMs: number): StatusKey | undefined => {
     const shownFor = nowMs - statusSinceMs;
+    if (status !== 'refused') { const key = linkKey(); if (key) return key; }
     switch (status) {
-      // A full room keeps asking (it frees up when a silent guest is replaced): say so while waiting.
-      case 'waiting': return session.refusedReason() === 'full' ? 'netplay.refused.full' : 'netplay.waiting';
+      // A full room keeps asking (it frees up when a silent guest is replaced): say so while waiting. A host waiting
+      // for its guest shows the room code and the link to send (the UI reads them from `netplayShare`).
+      case 'waiting': return session.refusedReason() === 'full' ? 'netplay.refused.full' : session.role === 'host' ? 'netplay.waiting.share' : 'netplay.waiting';
       case 'connected': return shownFor >= config.connectedNoticeMs ? undefined : session.resumed() ? 'netplay.back' : 'netplay.connected';
       case 'left': return shownFor < config.leftNoticeMs ? 'netplay.left' : undefined;
       case 'refused': return session.refusedReason() === 'timeout' ? 'netplay.refused.timeout' : 'netplay.refused.version';
@@ -100,6 +115,7 @@ export function createNetplayLink(scene: Phaser.Scene, options: NetplayLinkOptio
     spawnOffsetX: () => (session.role === 'guest' ? config.guestSpawnOffsetPx : 0),
     worldTime: (currentMs, stepMs, behindMs) =>
       worldClock.next(currentMs, stepMs, session.nowMs() - behindMs),
+    timeDropped: () => worldClock.resumeNext(),
     beforeStep: (state, behindMs) => client.beforeStep(state, session.nowMs() - behindMs),
     afterStep: (state, input, before, after) => client.afterStep(state, input, before, after),
     waxTaken(dropIds, fuelGained01) {

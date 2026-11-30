@@ -6,7 +6,7 @@
   font-family: var(--font-ui);
   font-size: var(--text-sm);
   color: var(--color-text);
-  max-width: min(320px, 70vw);
+  max-width: min(420px, 80vw);
 }
 
 .netplay-status[data-key^='netplay.refused'] {
@@ -15,3 +15,42 @@
 
 /* Top centre, clear of the HUD's metrics on the right and the controls on the left (as the source badge does). */
 .ui-slot[data-slot='top-right']:has([data-component='netplay-status']) { right: auto; left: 50%; transform: translateX(-50%); align-items: center; }
+
+/* While a host waits: the link to send and a button that copies it. */
+.netplay-status__share {
+  display: flex;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.netplay-status__share[hidden] {
+  display: none;
+}
+
+.netplay-status__link {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1);
+  border: 1px solid var(--color-panel-border);
+  border-radius: var(--radius);
+  background: var(--color-inset);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-text);
+}
+
+.netplay-status__copy {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-panel-border);
+  border-radius: var(--radius);
+  background: var(--color-panel);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--color-accent);
+  cursor: pointer;
+}
+
+.netplay-status__copy:hover,
+.netplay-status__copy:focus-visible {
+  background: var(--color-hover);
+}

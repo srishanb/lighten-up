@@ -51,7 +51,9 @@ export interface NetplayConfig {
   /**
    * When this game's physics steps are more than this far apart in shared time (ms), it was not stepping (a pause, a hidden
    * tab, a long hitch): the world time is set to the shared clock at once instead of nudged, even below `worldTimeSnapMs`.
-   * Above a frame at 30 fps, so ordinary frames never count.
+   * Steps stay one step (8.3 ms) apart within and across ordinary frames, so this fires on pauses and hitches only. A
+   * frame too slow for the scene's 8-step cap (about 67 ms or more) drops time and sets the clock the same way
+   * (`WorldTimeFollower.resumeNext`), so a slow machine never falls behind.
    */
   worldTimeResumeGapMs: number;
   /** How long the status line shows "connected" and "the other player left" (ms). Waiting shows until it ends. */
@@ -67,6 +69,25 @@ export interface NetplayConfig {
   maxCrumbling: number;
   /** Messages kept unread for the next frame (the newest); a window that is not drawing cannot pile up more. */
   maxQueuedMessages: number;
+  /**
+   * The relay's address for two laptops (server/relay, docs/RELAY_DEPLOY.md), like `wss://lighten-up-relay-xxxx.run.app`.
+   * Empty until the owner deploys it: then `?mp=` falls back to two windows of one browser (BroadcastChannel). It is an
+   * address, not a secret. In development builds `?relay=ws://localhost:3035` overrides it.
+   */
+  relayUrl: string;
+  /** Messages waiting to go while the relay connection is (re)opening; the oldest is dropped past it. */
+  maxSendQueue: number;
+  /** Largest message sent or accepted (bytes): the relay's own limit (server/relay/src/config.ts). */
+  maxMessageBytes: number;
+  /** Bytes the browser may hold unsent before states and pings are dropped (the newest will follow). */
+  maxBufferedBytes: number;
+  /** After a dropped connection the relay is tried again after this long (ms), doubling each time up to `reconnectMaxMs`. */
+  reconnectMinMs: number;
+  reconnectMaxMs: number;
+  /** A first connection still not made after this long (ms) is reported as "cannot reach the relay" (it keeps trying). */
+  unreachableAfterMs: number;
+  /** A full room or a busy relay is asked again this often (ms). */
+  fullRetryMs: number;
 }
 
 export const NETPLAY_CONFIG: NetplayConfig = {
@@ -87,10 +108,18 @@ export const NETPLAY_CONFIG: NetplayConfig = {
   guestSpawnOffsetPx: 48,
   worldTimeSlewMs: 0.5, // 0.5 ms per 8.3 ms step: a moving ledge drifts back into line without a visible jerk
   worldTimeSnapMs: 1000,
-  worldTimeResumeGapMs: 50, // a frame at 20 fps: slower than that is a hitch, and setting the clock then is what the nudge was after
+  worldTimeResumeGapMs: 50, // six missed steps: a pause or a hitch, and setting the clock then is what the nudge was after
   connectedNoticeMs: 4000,
   leftNoticeMs: 6000,
   maxRemoteWax: 4096,
   maxCrumbling: 128,
   maxQueuedMessages: 256,
+  relayUrl: '',
+  maxSendQueue: 64, // a second of states and pings and a few events; a state waiting longer is replaced anyway
+  maxMessageBytes: 96 * 1024, // the largest message the parser accepts is 89,406 bytes (a full `sync`)
+  maxBufferedBytes: 64 * 1024, // about 8 seconds of honest play waiting to leave: the link is backed up
+  reconnectMinMs: 500,
+  reconnectMaxMs: 8000,
+  unreachableAfterMs: 8000,
+  fullRetryMs: 3000,
 };

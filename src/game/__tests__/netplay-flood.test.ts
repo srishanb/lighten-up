@@ -171,7 +171,7 @@ describe('every other collection fed by received messages is bounded', () => {
     const mine = createBroadcastTransport('flood-test')!, theirs = createBroadcastTransport('flood-test')!;
     for (let i = 0; i < N.maxQueuedMessages * 6; i++) theirs.send({ n: i });
     await new Promise((resolve) => setTimeout(resolve, 100));
-    const got = mine.receive() as { n: number }[];
+    const got = mine.receive().map((d) => d.data) as { n: number }[];
     mine.close(); theirs.close();
     expect(got.length).toBeLessThanOrEqual(N.maxQueuedMessages);
     expect(got.length).toBeGreaterThan(0);

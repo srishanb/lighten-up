@@ -38,13 +38,14 @@ describe('message format', () => {
     expect(parseEnvelope(structuredClone(good))).toEqual({ ok: true, envelope: good });
   });
 
-  it('the switch is off unless it names a role and a valid room', () => {
+  it('the switch is off unless it names a role and a valid room (phase B: a host without a room gets a new code)', () => {
     expect(readNetplaySwitch('')).toBeNull();
-    expect(readNetplaySwitch('?mp=host')).toBeNull();
+    expect(readNetplaySwitch('?mp=join')).toBeNull();
     expect(readNetplaySwitch('?mp=host&room=a b')).toBeNull();
     expect(readNetplaySwitch('?mp=watch&room=t1')).toBeNull();
-    expect(readNetplaySwitch('?mp=host&room=t1')).toEqual({ role: 'host', room: 't1' });
-    expect(readNetplaySwitch('?mp=join&room=t1&seed=4')).toEqual({ role: 'guest', room: 't1' });
+    expect(readNetplaySwitch('?mp=host&room=t1')).toMatchObject({ role: 'host', room: 't1', roomMade: false });
+    expect(readNetplaySwitch('?mp=join&room=t1&seed=4')).toMatchObject({ role: 'guest', room: 't1' });
+    expect(readNetplaySwitch('?mp=host')).toMatchObject({ role: 'host', roomMade: true });
   });
 
   it('the build fingerprint changes with the world config', () => {
@@ -80,7 +81,7 @@ describe('handshake', () => {
       look: { candleSeed: 1 }, world: { seed: 1, walls: false }, peerId: 'H' });
     link.b.send({ v: PROTOCOL_VERSION + 1, from: 'old', to: '*', msg: { type: 'join', build: 'b1', look: { candleSeed: 3 } } });
     t += 16; host.update(BODY);
-    const answers = link.b.receive().map((raw) => parseEnvelope(raw));
+    const answers = link.b.receive().map(({ data }) => parseEnvelope(data));
     expect(answers).toContainEqual({ ok: true, envelope: envelope('H', 'old', { type: 'refuse', reason: 'version' }) });
     expect(host.status()).toBe('waiting');
     // And a guest told by another version's host that it is refused stops asking.
@@ -97,7 +98,7 @@ describe('handshake', () => {
     link.b.send(envelope('X', '*', { type: 'join', build: 'b1', look: { candleSeed: 5 } }));
     advance(16);
     host.update(BODY);
-    const answers = link.b.receive().map((raw) => parseEnvelope(raw));
+    const answers = link.b.receive().map(({ data }) => parseEnvelope(data));
     expect(answers).toContainEqual({ ok: true, envelope: envelope('H', 'X', { type: 'refuse', reason: 'full' }) });
     expect(host.status()).toBe('connected');
   });

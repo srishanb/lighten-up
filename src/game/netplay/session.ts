@@ -23,8 +23,8 @@ import type { NetplayConfig } from '../../config/netplay.config';
 import { createRemoteCandle, type ShownCandle } from './remote-candle';
 import { createReliableEvents } from './reliable-events';
 import { createSharedClock } from './shared-clock';
-import type { Transport } from './transport';
-import { ackChunks, envelope, parseEnvelope, type BodyState, type CandleLook, type Message, type MessageLimits, type NetEvent, type RefuseReason,
+import type { Transport, TransportState, TransportTrouble } from './transport';
+import { ackChunks, envelope, parseEnvelope, roundBodyForWire, roundTimeForWire, type BodyState, type CandleLook, type Message, type MessageLimits, type NetEvent, type RefuseReason,
   type Role, type WorldOptions } from './protocol';
 
 export type SessionStatus = 'waiting' | 'connected' | 'left' | 'refused';
@@ -81,6 +81,8 @@ export interface NetplaySession {
   sendEvent(event: NetEvent, atMs?: number): string;
   /** Events that arrived since the last call, each once. */
   takeEvents(): ReceivedEvent[];
+  /** How the connection is (connecting, open, closed) and what is wrong with it, for the status line. */
+  link(): { state: TransportState; trouble: TransportTrouble | null };
   /** Counters for tests and the dev readout. */
   stats(): { sentStates: number; receivedStates: number; pendingEvents: number; delayMs: number; rttMs: number | null };
   /** Say goodbye and close the transport. */
@@ -118,7 +120,14 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
   let pings = 0, seq = 0, sentStates = 0, receivedStates = 0;
   let inbox: ReceivedEvent[] = [];
 
-  const post = (to: string, msg: Message): void => transport.send(envelope(me, to, msg));
+  /** This end as the other side knows it: the connection's stamp when it has one (the relay), else `me`. */
+  const self = (): string => transport.selfId() ?? me;
+  /** States, pings and handshake repeats only matter while newest: a newer one replaces one still waiting to go. */
+  const LATEST: Partial<Record<Message['type'], string>> = { state: 'state', ping: 'ping', join: 'join', hello: 'hello' };
+  const post = (to: string, msg: Message): void => {
+    const latest = LATEST[msg.type];
+    transport.send(envelope(self(), to, msg), latest ? { latest } : undefined);
+  };
   const hello = (to: string): void => { lastHelloMs = now(); post(to, { type: 'hello', build: options.build, world: world!, look: options.look }); };
   const connect = (resuming: boolean): void => {
     status = 'connected';
@@ -151,6 +160,8 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
     hello(from);
   };
 
+  const sameWorld = (other: WorldOptions): boolean => world !== null && world.seed === other.seed && world.walls === other.walls;
+
   function handle(from: string, msg: Message): void {
     if (role === 'host' && msg.type === 'join') {
       if (msg.build !== options.build) { post(from, { type: 'refuse', reason: 'version' }); return; }
@@ -161,8 +172,16 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
       return;
     }
     if (role === 'guest' && msg.type === 'hello') {
-      if (status === 'refused' || (peer !== null && peer !== from)) return;
-      if (msg.build !== options.build) { post(from, { type: 'refuse', reason: 'version' }); refuse('version'); return; }
+      if (status === 'refused') return;
+      if (peer !== null && peer !== from) {
+        // Another host id: only the same host coming back under a new id (the relay lost its seat), after a silence,
+        // with the same world. Anything else is ignored, as before.
+        const silent = status === 'left' || now() - lastHeardMs > config.replaceSilentGuestMs;
+        if (!silent || leftByBye || !sameWorld(msg.world)) return;
+        peer = from;
+      }
+      // Once past the handshake a hello only repeats it: a different build then is not this host, and is ignored.
+      if (msg.build !== options.build) { if (status !== 'waiting') return; post(from, { type: 'refuse', reason: 'version' }); refuse('version'); return; }
       if (peer === null) handshakeFromMs = now();
       peer = from;
       world = msg.world;
@@ -211,14 +230,18 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
     nowMs: () => clock.nowMs(),
     update(local, localAtMs) {
       if (transport.state() === 'closed') return;
-      for (const raw of transport.receive()) {
-        const parsed = parseEnvelope(raw, options.limits);
+      const myId = self();
+      for (const delivery of transport.receive()) {
+        // Only the parser reads what arrived; this loop sees its typed, frozen result and the connection's stamp.
+        const parsed = parseEnvelope(delivery.data, options.limits);
         if (parsed.ok) {
-          if (parsed.envelope.from === me || (parsed.envelope.to !== '*' && parsed.envelope.to !== me)) continue;
-          handle(parsed.envelope.from, parsed.envelope.msg);
+          // Who sent it: the relay's stamp when there is one (no player can speak as another), else the envelope's `from`.
+          const from = delivery.sender ?? parsed.envelope.from;
+          if (from === myId || (parsed.envelope.to !== '*' && parsed.envelope.to !== myId)) continue;
+          handle(from, parsed.envelope.msg);
         } else if (parsed.reason === 'version' && status === 'waiting' && (parsed.type === 'join' || parsed.type === 'hello')) {
           // Another protocol version: say so, politely, and (as a guest) stop asking.
-          transport.send(envelope(me, parsed.from, { type: 'refuse', reason: 'version' }));
+          post(delivery.sender ?? parsed.from, { type: 'refuse', reason: 'version' });
           if (role === 'guest') refuse('version');
         } else if (parsed.reason === 'version' && parsed.type === 'refuse' && role === 'guest' && status === 'waiting') refuse('version');
       }
@@ -245,7 +268,7 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
       if (t - lastStateMs >= 1000 / config.sendHz && clock.synced()) {
         lastStateMs = t;
         sentStates++;
-        post(peer, { type: 'state', seq: ++seq, atMs: Math.min(localAtMs ?? Number.POSITIVE_INFINITY, clock.nowMs()), body: local });
+        post(peer, { type: 'state', seq: ++seq, atMs: roundTimeForWire(Math.min(localAtMs ?? Number.POSITIVE_INFINITY, clock.nowMs())), body: roundBodyForWire(local) });
       }
       if (silentLeft) return;
       for (const message of events.due(t)) post(peer, message);
@@ -267,6 +290,7 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
       return message.id;
     },
     takeEvents() { const taken = inbox; inbox = []; return taken; },
+    link: () => ({ state: transport.state(), trouble: transport.trouble() }),
     stats: () => ({ sentStates, receivedStates, pendingEvents: events.pending(), delayMs: remoteCandle.delayMs(), rttMs: clock.rttMs() }),
     close() {
       if (peer !== null && transport.state() === 'open') for (let i = 0; i < 3; i++) post(peer, { type: 'bye' });

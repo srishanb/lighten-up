@@ -15,10 +15,9 @@ import type { EventBus } from '../shared/contracts/events';
 import type { EndlessConfig } from '../config/endless.config';
 import { ENDLESS_PIECES_CONFIG } from '../config/endless-pieces.config';
 import { NETPLAY_CONFIG } from '../config/netplay.config';
-import { createBroadcastTransport } from './netplay/broadcast-transport';
 import { buildId } from './netplay/build-id';
-import { messageLimits } from './netplay/protocol';
-import { createNetplaySession, type NetplaySession } from './netplay/session';
+import { createNetplaySessionFor } from './netplay/connect';
+import type { NetplaySession } from './netplay/session';
 import type { NetplaySwitch } from './netplay/switch';
 import { BootScene } from './scenes/boot-scene';
 import { ClimbScene } from './scenes/climb-scene';
@@ -46,26 +45,25 @@ export interface GameDeps {
   endless?: { config: EndlessConfig; seed: number; fixedSeed: boolean; bot: boolean; startChunk?: number; startFuel?: number; startShaken?: number;
     /** Prototype switch: wall slide and wall jump pieces (`?walls=1`, Decision D-37). */
     walls?: boolean;
-    /** Two-player climb (`?mp=host|join&room=`, Decision D-38): this player's role and the room. Absent: solo. */
+    /** Two-player climb (`?mp=host|join`, Decision D-38): role, room and connection (netplay/switch.ts). Absent: solo. */
     netplay?: NetplaySwitch };
 }
 
 /**
- * The two-player session for the endless climb, over `BroadcastChannel` (two windows of one browser; no network in
- * phase A). Null when the switch is off or the browser has no `BroadcastChannel`: then the climb is solo.
+ * The two-player session for the endless climb (netplay/connect.ts): through the relay (two laptops) or
+ * `BroadcastChannel` (two windows of one browser). Undefined when the switch is off: then the climb is solo and no
+ * connection of any kind is made.
  */
 function createSession(deps: GameDeps): NetplaySession | undefined {
   const endless = deps.endless;
-  const choice = endless?.netplay;
-  if (!endless || !choice) return undefined;
-  const transport = createBroadcastTransport(choice.room);
-  if (!transport) return undefined;
-  return createNetplaySession({
-    role: choice.role, transport, config: NETPLAY_CONFIG, gravityY: deps.gameConfig.gravityY, now: () => performance.now(),
-    build: buildId(deps.gameConfig, endless.config, ENDLESS_PIECES_CONFIG), look: { candleSeed: deps.candleSeed ?? 0 },
-    world: choice.role === 'host' ? { seed: endless.seed, walls: endless.walls === true } : undefined,
-    // Every number from the other side is bounded by this game's own rules.
-    limits: messageLimits(deps.gameConfig),
+  if (!endless?.netplay) return undefined;
+  const choice = endless.netplay;
+  // The host's room code and join link go to the status line (the UI lane shows them while it waits).
+  if (choice.role === 'host') deps.stores.snapshot.set({ ...deps.stores.snapshot.get(), netplayShare: { room: choice.room, joinUrl: choice.joinUrl } });
+  return createNetplaySessionFor({
+    choice, config: NETPLAY_CONFIG, gameConfig: deps.gameConfig, candleSeed: deps.candleSeed ?? 0,
+    build: buildId(deps.gameConfig, endless.config, ENDLESS_PIECES_CONFIG),
+    world: { seed: endless.seed, walls: endless.walls === true },
   });
 }
 

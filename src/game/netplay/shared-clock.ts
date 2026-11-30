@@ -92,15 +92,24 @@ export function nextWorldTime(currentMs: number, stepMs: number, sharedMs: numbe
  */
 export interface WorldTimeFollower {
   next(currentMs: number, stepMs: number, sharedMs: number): { timeMs: number; deltaMs: number };
+  /**
+   * This frame's steps were cut short (the scene steps at most 8 a frame, so a frame slower than about 67 ms loses
+   * time): the next step sets the world time to the shared clock, as after a pause. Without it a slow machine's
+   * steps stay under `resumeGapMs` apart while its world time falls further behind every frame (QA, final round).
+   */
+  resumeNext(): void;
 }
 
 export function createWorldTimeFollower(slewMs: number, snapMs: number, resumeGapMs: number): WorldTimeFollower {
   let lastSharedMs: number | null = null;
+  let forced = false;
   return {
     next(currentMs, stepMs, sharedMs) {
-      const resumed = lastSharedMs !== null && sharedMs - lastSharedMs > resumeGapMs;
+      const resumed = forced || (lastSharedMs !== null && sharedMs - lastSharedMs > resumeGapMs);
+      forced = false;
       lastSharedMs = sharedMs;
       return nextWorldTime(currentMs, stepMs, sharedMs, slewMs, snapMs, resumed);
     },
+    resumeNext() { forced = true; },
   };
 }
