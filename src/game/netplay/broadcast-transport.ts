@@ -9,7 +9,7 @@
  * that floods the room, cannot make this one hold more.
  */
 import { NETPLAY_CONFIG } from '../../config/netplay.config';
-import type { Transport, TransportState } from './transport';
+import type { Delivery, Transport, TransportState } from './transport';
 
 const ROOM_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 
@@ -20,11 +20,12 @@ export const isRoomName = (room: string): boolean => ROOM_PATTERN.test(room);
 export function createBroadcastTransport(room: string): Transport | null {
   if (!isRoomName(room) || typeof BroadcastChannel === 'undefined') return null;
   const channel = new BroadcastChannel(`lighten-up-mp:${room}`);
-  let inbox: unknown[] = [];
+  let inbox: Delivery[] = [];
   let open = true;
   channel.onmessage = (event: MessageEvent<unknown>) => {
     if (!open) return;
-    inbox.push(event.data);
+    // No stamp here: every window of the room hears every message, and the session reads the envelope's `from`.
+    inbox.push({ data: event.data, sender: null });
     if (inbox.length > NETPLAY_CONFIG.maxQueuedMessages) inbox.shift();
   };
   return {
@@ -34,6 +35,8 @@ export function createBroadcastTransport(room: string): Transport | null {
     },
     receive() { const taken = inbox; inbox = []; return taken; },
     state: (): TransportState => (open ? 'open' : 'closed'),
+    trouble: () => null,
+    selfId: () => null,
     close() { if (!open) return; open = false; inbox = []; channel.close(); },
   };
 }

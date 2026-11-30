@@ -24,7 +24,7 @@ describe('the host repeats its hello until the welcome arrives', () => {
     for (let i = 0; i < 120; i++) {
       clock.t += 1000 / 60;
       host.update(body);
-      for (const raw of link.b.receive()) seen.push((raw as { msg: Message }).msg);
+      for (const { data } of link.b.receive()) seen.push((data as { msg: Message }).msg);
     }
     const hellos = seen.filter((m) => m.type === 'hello').length;
     // The first answers the join; the rest are the host's own repeats, one per joinEveryMs (400 ms): about 5 in 2 s.

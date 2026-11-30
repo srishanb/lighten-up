@@ -67,6 +67,25 @@ export interface NetplayConfig {
   maxCrumbling: number;
   /** Messages kept unread for the next frame (the newest); a window that is not drawing cannot pile up more. */
   maxQueuedMessages: number;
+  /**
+   * The relay's address for two laptops (server/relay, docs/RELAY_DEPLOY.md), like `wss://lighten-up-relay-xxxx.run.app`.
+   * Empty until the owner deploys it: then `?mp=` falls back to two windows of one browser (BroadcastChannel). It is an
+   * address, not a secret. In development builds `?relay=ws://localhost:3035` overrides it.
+   */
+  relayUrl: string;
+  /** Messages waiting to go while the relay connection is (re)opening; the oldest is dropped past it. */
+  maxSendQueue: number;
+  /** Largest message sent or accepted (bytes): the relay's own limit (server/relay/src/config.ts). */
+  maxMessageBytes: number;
+  /** Bytes the browser may hold unsent before states and pings are dropped (the newest will follow). */
+  maxBufferedBytes: number;
+  /** After a dropped connection the relay is tried again after this long (ms), doubling each time up to `reconnectMaxMs`. */
+  reconnectMinMs: number;
+  reconnectMaxMs: number;
+  /** A first connection still not made after this long (ms) is reported as "cannot reach the relay" (it keeps trying). */
+  unreachableAfterMs: number;
+  /** A full room or a busy relay is asked again this often (ms). */
+  fullRetryMs: number;
 }
 
 export const NETPLAY_CONFIG: NetplayConfig = {
@@ -93,4 +112,12 @@ export const NETPLAY_CONFIG: NetplayConfig = {
   maxRemoteWax: 4096,
   maxCrumbling: 128,
   maxQueuedMessages: 256,
+  relayUrl: '',
+  maxSendQueue: 64, // a second of states and pings and a few events; a state waiting longer is replaced anyway
+  maxMessageBytes: 96 * 1024, // the largest message the parser accepts is 89,406 bytes (a full `sync`)
+  maxBufferedBytes: 64 * 1024, // about 8 seconds of honest play waiting to leave: the link is backed up
+  reconnectMinMs: 500,
+  reconnectMaxMs: 8000,
+  unreachableAfterMs: 8000,
+  fullRetryMs: 3000,
 };

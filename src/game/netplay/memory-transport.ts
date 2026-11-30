@@ -30,7 +30,7 @@ export interface MemoryLink {
   stats(): { sent: number; dropped: number };
 }
 
-interface Queued { dueMs: number; order: number; data: unknown }
+interface Queued { dueMs: number; order: number; data: unknown; sender: string | null }
 
 /** A small seeded random source (mulberry32), so a test run is repeatable. */
 function seeded(seed: number): () => number {
@@ -44,7 +44,11 @@ function seeded(seed: number): () => number {
   };
 }
 
-export function createMemoryLink(now: () => number, conditions: Partial<LinkConditions> = {}, seed = 1): MemoryLink {
+/**
+ * `stamp` makes the link act like the relay: each end has an id, every message is delivered with its sender's id
+ * (whatever its envelope says), and `selfId` reports it. Without it the link stamps nothing, like BroadcastChannel.
+ */
+export function createMemoryLink(now: () => number, conditions: Partial<LinkConditions> = {}, seed = 1, stamp?: { a: string; b: string }): MemoryLink {
   let current: LinkConditions = { delayMs: 0, jitterMs: 0, loss01: 0, reorder01: 0, duplicate01: 0, ...conditions };
   const random = seeded(seed);
   const queues: Record<'a' | 'b', Queued[]> = { a: [], b: [] };
@@ -61,9 +65,10 @@ export function createMemoryLink(now: () => number, conditions: Partial<LinkCond
         const copy: unknown = JSON.parse(JSON.stringify(data));
         if (silent[self] || random() < current.loss01) { dropped++; return; }
         const queue = queues[other];
-        const item: Queued = { dueMs: now() + current.delayMs + random() * current.jitterMs, order: order++, data: copy };
+        const sender = stamp ? stamp[self] : null;
+        const item: Queued = { dueMs: now() + current.delayMs + random() * current.jitterMs, order: order++, data: copy, sender };
         queue.push(item);
-        if (random() < current.duplicate01) queue.push({ dueMs: item.dueMs + random() * (current.jitterMs + 20), order: order++, data: JSON.parse(JSON.stringify(copy)) });
+        if (random() < current.duplicate01) queue.push({ dueMs: item.dueMs + random() * (current.jitterMs + 20), order: order++, data: JSON.parse(JSON.stringify(copy)), sender });
         if (queue.length > 1 && random() < current.reorder01) {
           const last = queue[queue.length - 2]!;
           [last.dueMs, item.dueMs] = [item.dueMs, last.dueMs];
@@ -75,9 +80,11 @@ export function createMemoryLink(now: () => number, conditions: Partial<LinkCond
         const t = now();
         const due = queue.filter((item) => item.dueMs <= t).sort((p, q) => p.dueMs - q.dueMs || p.order - q.order);
         queues[self] = queue.filter((item) => item.dueMs > t);
-        return due.map((item) => item.data);
+        return due.map((item) => ({ data: item.data, sender: item.sender }));
       },
       state: (): TransportState => (open[self] ? 'open' : 'closed'),
+      trouble: () => null,
+      selfId: () => (stamp ? stamp[self] : null),
       close() { open[self] = false; queues[self] = []; },
     };
   };
