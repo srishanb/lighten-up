@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { GAME_CONFIG as G } from '../../config/game.config';
 import { NETPLAY_CONFIG as N } from '../../config/netplay.config';
 import { createContactArbiter } from '../netplay/contact-arbiter';
-import { envelope, LIMITED_FIELDS, messageLimits, parseEnvelope, PROTOCOL_VERSION, type BodyState, type CandleLook, type Message, type NetEvent,
+import { envelope, LIMITED_FIELDS, toWire, messageLimits, parseEnvelope, PROTOCOL_VERSION, type BodyState, type CandleLook, type Message, type NetEvent,
   type WorldOptions, type WorldSync } from '../netplay/protocol';
 import { startRemoteCrumble } from '../netplay/remote-crumble';
 import { NO_CRUMBLE } from '../player/crumble';
@@ -205,7 +205,7 @@ describe('hold 4: every received number is bounded', () => {
         : value;
     for (const msg of SAMPLES) {
       const plain = parseEnvelope(envelope('a', 'b', msg), table());
-      const dirty = parseEnvelope({ v: PROTOCOL_VERSION, from: 'a', to: 'b', msg: polluted(msg) }, table());
+      const dirty = parseEnvelope({ v: PROTOCOL_VERSION, from: 'a', to: 'b', msg: polluted(toWire(msg)) }, table());
       expect(plain.ok, msg.type).toBe(true);
       expect(dirty, msg.type).toEqual(plain);
     }
@@ -222,10 +222,10 @@ describe('hold 4: every received number is bounded', () => {
       for (const { path } of numbers(msg)) {
         const key = keyOf(msg, path) as (typeof LIMITED_FIELDS)[number];
         for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, '7']) {
-          expect(parseEnvelope({ v: PROTOCOL_VERSION, from: 'a', to: 'b', msg: withValue(msg, path, bad) }, table()).ok, `${key} ${String(bad)}`).toBe(false);
+          expect(parseEnvelope({ v: PROTOCOL_VERSION, from: 'a', to: 'b', msg: toWire(withValue(msg, path, bad) as Message) }, table()).ok, `${key} ${String(bad)}`).toBe(false);
         }
         for (const huge of [1e300, -1e300]) {
-          const parsed = parseEnvelope({ v: PROTOCOL_VERSION, from: 'a', to: 'b', msg: withValue(msg, path, huge) }, table());
+          const parsed = parseEnvelope({ v: PROTOCOL_VERSION, from: 'a', to: 'b', msg: toWire(withValue(msg, path, huge) as Message) }, table());
           expect(parsed.ok, key).toBe(true);
           if (!parsed.ok) continue;
           const found = numbers(parsed.envelope.msg).find((entry) => entry.path.join('.') === path.join('.'))!;

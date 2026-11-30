@@ -30,12 +30,17 @@ function pair(guestBuild = 'b1') {
 describe('message format', () => {
   it('drops anything malformed and reports another protocol version with its sender', () => {
     expect(parseEnvelope(null).ok).toBe(false);
-    expect(parseEnvelope({ v: PROTOCOL_VERSION, from: 'a', to: '*', msg: { type: 'state', seq: 1, atMs: 0, body: { x: 'no' } } }).ok).toBe(false);
+    expect(parseEnvelope({ v: PROTOCOL_VERSION, from: 'a', to: '*', msg: { type: 's', q: 1, t: 0, b: ['no', 1, 0, 0, 1, null, 0, 0, 1, 1, 0] } }).ok).toBe(false);
     expect(parseEnvelope({ v: PROTOCOL_VERSION, from: 'a', to: '*', msg: { type: 'event', id: 'x', atMs: 0, event: { kind: 'knock', dvx: Infinity, dvy: 0 } } }).ok).toBe(false);
     expect(parseEnvelope({ v: PROTOCOL_VERSION + 1, from: 'a', to: '*', msg: { type: 'join' } })).toEqual({ ok: false, reason: 'version', from: 'a', type: 'join' });
-    const good = envelope('a', 'b', { type: 'state', seq: 1, atMs: 5, body: BODY });
-    expect(parseEnvelope(JSON.parse(JSON.stringify(good)))).toEqual({ ok: true, envelope: good });
-    expect(parseEnvelope(structuredClone(good))).toEqual({ ok: true, envelope: good });
+    // A state goes as a short array (protocol 4) and comes back as the same message, through JSON and structuredClone.
+    const state = { type: 'state', seq: 1, atMs: 5, body: BODY } as const;
+    const good = envelope('a', 'b', state);
+    const back = { ok: true, envelope: { v: PROTOCOL_VERSION, from: 'a', to: 'b', msg: state } };
+    expect(parseEnvelope(JSON.parse(JSON.stringify(good)))).toEqual(back);
+    expect(parseEnvelope(structuredClone(good))).toEqual(back);
+    const riding = { ...state, body: { ...BODY, rideOffsetX: -3.5 } };
+    expect(parseEnvelope(envelope('a', 'b', riding))).toEqual({ ok: true, envelope: { v: PROTOCOL_VERSION, from: 'a', to: 'b', msg: riding } });
   });
 
   it('the switch is off unless it names a role and a valid room (phase B: a host without a room gets a new code)', () => {

@@ -211,7 +211,7 @@ describe.skipIf(!ready).concurrent('two games through the real relay', () => {
       evil.send(envelope(hostId, guestId, { type: 'bye' }));
       evil.send(envelope(guestId, hostId, { type: 'bye' }));
       evil.send(envelope(hostId, '*', { type: 'hello', build: 'other', world: { seed: 1, walls: true }, look: { candleSeed: 9 } }));
-      evil.send({ v: PROTOCOL_VERSION, from: hostId, to: guestId, msg: { type: 'state', seq: 1e6, atMs: 0, body: {} } });
+      evil.send(envelope(hostId, guestId, { type: 'state', seq: 1e6, atMs: 0, body: { x: 900, y: 0, vx: 0, vy: 0, grounded: true, platformId: null, charging: false, charge01: 0, aim: 0, fuel01: 1, out: false, candleSeed: 1, run: 0 } }));
     }
     await run(sim, 800, undefined, () => evil.receive());
     expect(sim.host.client.session.status()).toBe('connected');
