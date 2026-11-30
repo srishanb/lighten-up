@@ -6,7 +6,11 @@
  * how a candle moves: the rules of two candles meeting are in `game.config.ts` `versus`.
  */
 export interface NetplayConfig {
-  /** How many times a second a game sends its own candle's state (Hz). */
+  /**
+   * The most times a second a game sends its own candle's state (Hz). A state goes on the first frame at least
+   * `1000 / sendHz` ms after the last, so the real rate depends on the frame rate: at an exact 60 fps three frames fall a
+   * hair under 50 ms, so states go every third or fourth frame, about 17 a second (measured); real frame times jitter.
+   */
   sendHz: number;
   /**
    * The other candle is shown this far in the past (ms) at least, plus the measured travel time of its updates and
