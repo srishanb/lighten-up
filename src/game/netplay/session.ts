@@ -207,8 +207,12 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
       // The same relay seat with another token: a new page of that tab (it reloaded and kept its seat). A new guest.
       if (peer === from && peerToken !== null && msg.token !== undefined && msg.token !== peerToken) { takeGuest(from, msg.look, msg.token, true); return; }
       if (peer === from) { lastHeardMs = now(); if (!confirmed) hello(from); return; }
-      // The same guest under a new relay id (the relay restarted, or it landed on another instance): it presents its token.
-      if (peer !== null && peerToken !== null && msg.token === peerToken) { peer = from; lastHeardMs = now(); hello(from); return; }
+      // The same guest under a new relay id (the relay restarted, or it landed on another instance): it presents its
+      // token. Only once the id it had has gone quiet: every page in the room hears the token, so a page replaying it
+      // while the real guest is still sending is someone else (QA round 2, finding 3).
+      if (peer !== null && peerToken !== null && msg.token === peerToken && now() - lastHeardMs > config.replaceSilentGuestMs) {
+        peer = from; lastHeardMs = now(); hello(from); return;
+      }
       const silent = now() - lastHeardMs > config.replaceSilentGuestMs;
       if (peer !== null && status !== 'left' && !silent) { post(from, { type: 'refuse', reason: 'full' }); return; }
       takeGuest(from, msg.look, msg.token ?? null);
@@ -217,7 +221,10 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
     if (role === 'guest' && msg.type === 'hello') {
       if (status === 'refused') return;
       const sameHost = peerToken !== null && msg.token === peerToken;
-      if (peer !== null && peer !== from && sameHost) peer = from; // the same host under a new relay id: carry on
+      // The same host under a new relay id: carry on with it, but only once its old id has gone quiet (a page replaying
+      // the token while the real host is still sending is someone else).
+      const hostQuiet = now() - lastHeardMs > config.replaceSilentGuestMs;
+      if (peer !== null && peer !== from && sameHost && hostQuiet) peer = from;
       // The same relay seat with another token is a new page of the host's tab (it reloaded and kept its seat).
       else if (peer !== null && (peer !== from || (status === 'left' && leftByBye) || (peerToken !== null && msg.token !== undefined && msg.token !== peerToken))) {
         // Another host page in this room: only once ours has gone (it said goodbye, or went quiet), and only with the
