@@ -24,7 +24,7 @@ import { createRemoteCandle, type ShownCandle } from './remote-candle';
 import { createReliableEvents } from './reliable-events';
 import { createSharedClock } from './shared-clock';
 import type { Transport, TransportState, TransportTrouble } from './transport';
-import { ackChunks, envelope, parseEnvelope, type BodyState, type CandleLook, type Message, type MessageLimits, type NetEvent, type RefuseReason,
+import { ackChunks, envelope, parseEnvelope, roundBodyForWire, roundTimeForWire, type BodyState, type CandleLook, type Message, type MessageLimits, type NetEvent, type RefuseReason,
   type Role, type WorldOptions } from './protocol';
 
 export type SessionStatus = 'waiting' | 'connected' | 'left' | 'refused';
@@ -268,7 +268,7 @@ export function createNetplaySession(options: SessionOptions): NetplaySession {
       if (t - lastStateMs >= 1000 / config.sendHz && clock.synced()) {
         lastStateMs = t;
         sentStates++;
-        post(peer, { type: 'state', seq: ++seq, atMs: Math.min(localAtMs ?? Number.POSITIVE_INFINITY, clock.nowMs()), body: local });
+        post(peer, { type: 'state', seq: ++seq, atMs: roundTimeForWire(Math.min(localAtMs ?? Number.POSITIVE_INFINITY, clock.nowMs())), body: roundBodyForWire(local) });
       }
       if (silentLeft) return;
       for (const message of events.due(t)) post(peer, message);
