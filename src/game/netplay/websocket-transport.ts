@@ -153,7 +153,13 @@ export function createWebSocketTransport(options: WebSocketTransportOptions): Tr
       try { opened.send(JSON.stringify(seat ? { t: 'hi', resume: seat } : { t: 'hi' })); } catch { /* the close event follows */ }
     };
     opened.onmessage = (event) => { if (socket === opened) onMessage(event.data); };
-    opened.onerror = () => { /* the close event follows with the reason */ };
+    // Browsers follow an error with a close event; Node 22's WebSocket does not after a failed connection (seen on
+    // v22.23: only `error`, still CONNECTING). So an error counts as the close, and a later close is ignored.
+    opened.onerror = () => {
+      if (socket !== opened) return;
+      onClose(1006); // forgets this socket first, so the close below cannot come back here
+      try { opened.close(); } catch { /* not open yet */ }
+    };
     opened.onclose = (event) => { if (socket === opened) onClose(event.code); };
   }
 

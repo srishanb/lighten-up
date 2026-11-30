@@ -10,6 +10,7 @@ import { NETPLAY_CONFIG } from '../../config/netplay.config';
 import type { PlatformData } from '../../shared/contracts/content';
 import { createMemoryLink, type LinkConditions, type MemoryLink } from '../netplay/memory-transport';
 import { createNetplaySession } from '../netplay/session';
+import type { Transport } from '../netplay/transport';
 import { createWorldTimeFollower, type WorldTimeFollower } from '../netplay/shared-clock';
 import { createVersusClient, type VersusClient } from '../netplay/versus-client';
 import { NO_CRUMBLE, type CrumbleState } from '../player/crumble';
@@ -69,15 +70,21 @@ function crossedThrough(before: PlayerState, after: PlayerState, platforms: read
   return null;
 }
 
+/**
+ * `transports` replaces the in-process link with real ones (the end-to-end test passes two relay transports; the
+ * returned `link` is then an unused in-process one). The sim's clock still advances by frames.
+ */
 export function createSim(ledges: readonly SimLedge[], start: { host: { x: number; y: number }; guest: { x: number; y: number } },
-  conditions: Partial<LinkConditions> = {}, seed = 1): Sim {
+  conditions: Partial<LinkConditions> = {}, seed = 1, transports?: { host: Transport; guest: () => Transport }): Sim {
   let t = 0;
   const now = (): number => t;
   const link = createMemoryLink(now, conditions, seed);
+  const hostTransport = transports?.host ?? link.a;
+  const guestTransport = (): Transport => transports?.guest() ?? link.b;
   const world: PlatformData[] = ledges.map((ledge) => ({ ...ledge, type: ledge.type ?? 'static' }));
   const common = { config: NETPLAY_CONFIG, gravityY: GAME_CONFIG.gravityY, now, build: 'test-build' };
-  const hostSession = createNetplaySession({ ...common, role: 'host', transport: link.a, look: { candleSeed: 1 }, world: { seed: 42, walls: false } });
-  const guestSession = createNetplaySession({ ...common, role: 'guest', transport: link.b, look: { candleSeed: 2 } });
+  const hostSession = createNetplaySession({ ...common, role: 'host', transport: hostTransport, look: { candleSeed: 1 }, world: { seed: 42, walls: false } });
+  const guestSession = createNetplaySession({ ...common, role: 'guest', transport: guestTransport(), look: { candleSeed: 2 } });
   const side = (client: VersusClient, at: { x: number; y: number }): Side => ({
     client, state: { ...createPlayer(at.x, at.y), jumpLatch: false }, crumble: NO_CRUMBLE, worldMs: 0, platforms: platformsAt(world, 0),
     truth: [], throughLedges: [], revoked: [], hidden: new Set(), accumulatorMs: 0, paused: false,
@@ -132,7 +139,7 @@ export function createSim(ledges: readonly SimLedge[], start: { host: { x: numbe
       s.client.runStarted();
     },
     replaceGuest(at) {
-      const session = createNetplaySession({ ...common, role: 'guest', transport: link.b, look: { candleSeed: 3 } });
+      const session = createNetplaySession({ ...common, role: 'guest', transport: guestTransport(), look: { candleSeed: 3 } });
       Object.assign(guest, side(createVersusClient(session, GAME_CONFIG), at));
     },
   };

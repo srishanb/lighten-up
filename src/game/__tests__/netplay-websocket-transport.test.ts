@@ -172,6 +172,20 @@ describe('relay transport: reconnecting', () => {
     transport.close();
   });
 
+  it('an error with no close event after it (Node 22 after a failed connection) still leads to a retry, once', () => {
+    const h = harness();
+    h.last().open(); h.last().welcome();
+    const first = h.last();
+    first.onerror?.({});
+    first.drop(1006); // a close that does come later is ignored
+    expect(h.transport.trouble()).toBe('reconnecting');
+    h.advance(NETPLAY_CONFIG.reconnectMinMs);
+    expect(h.sockets.length).toBe(2);
+    h.last().onerror?.({});
+    h.advance(NETPLAY_CONFIG.reconnectMinMs * 2);
+    expect(h.sockets.length).toBe(3);
+  });
+
   it('a full room or a busy relay is asked again every fullRetryMs, with its own trouble', () => {
     const h = harness();
     h.last().open();
