@@ -7,13 +7,18 @@ For the owner (Decision D-38b). No cloud experience assumed. About 20 minutes th
 The two-player climb needs the two laptops to pass small messages to each other: where each candle is (twenty times a
 second), a shove or a knock, which wax drop someone took, which ledge is crumbling. Most networks do not let two
 laptops talk directly, so both connect to a small program on the internet, **the relay**, which hands each message
-from one player to the other in the same room. The code is in `server/relay/` (about 300 lines, one library: `ws`).
+from one player to the other in the same room. The code is in `server/relay/` (about 400 lines, one library: `ws`).
 
 What it sees: those game messages while they pass through (positions, speeds, wax drop ids, a random candle number),
 the room code, and a random id it gives each connection. There are no accounts, names, emails or passwords. It
 keeps nothing: rooms live in memory and are forgotten when the last player leaves or the relay stops; nothing is
-written to disk. Its own log lines are counts only (rooms, players, connections), never a message, room code, id or
-address.
+written to disk. To stop one machine taking every place it counts connections per address, in memory only. Its own
+log lines are counts only (rooms, players, connections, distinct addresses, dropped messages), never a message, room
+code, id or address.
+
+Anyone who has a room's code (it is in the link) and opens it while a place is free joins that room: they then see
+the other player's moves and id, as the other player would. They cannot take an absent player's place as that player
+(the relay gives a seat back only to the holder of its secret key), and they cannot read anyone's key.
 
 What Google sees: Cloud Run keeps its own request log for every service, outside our code. It records each
 connection's request line (which includes the room code, `/play?room=K7QXMB`) and the caller's IP address. You can
@@ -26,23 +31,49 @@ Solo play never uses the relay or any network. Only a page opened with `?mp=` do
 
 Prices and allowances from Google's pages as read on 30 Nov 2026; check them before you rely on them:
 [Cloud Run pricing](https://cloud.google.com/run/pricing),
-[network pricing](https://cloud.google.com/vpc/network-pricing).
+[billing settings](https://cloud.google.com/run/docs/configuring/billing-settings),
+[network pricing](https://cloud.google.com/vpc/network-pricing),
+[WebSockets on Cloud Run](https://cloud.google.com/run/docs/triggering/websockets).
 
-- Cloud Run counts an instance with an open WebSocket as **active**, so it is billed for as long as anyone is
-  connected ([Google's WebSocket page](https://cloud.google.com/run/docs/triggering/websockets)). When nobody is
-  connected, the instance shuts down and costs nothing (`--min-instances 0`).
-- Free each month (request-based billing, aggregated over your billing account): 180,000 vCPU-seconds,
-  360,000 GiB-seconds and 2 million requests. With the settings below (1 vCPU, 256 MiB) the vCPU allowance is the
-  limit: **about 50 hours a month with at least one player connected** are free.
-- After that, in a Tier 1 region such as `us-central1`: $0.000024 per vCPU-second and $0.0000025 per GiB-second,
-  so about **$0.09 per hour** with someone connected.
-- Outbound data: **1 GiB a month free within North America.** A pair of players in normal play makes the relay send
-  about 12 KB a second (measured, see the agent report), roughly 15 to 17 KB with network overhead: **1 GiB is about
-  17 hours of two people playing**. Past it, Google's network price applies (see the link above; the per-GiB price is
-  **unverified** here).
-- The relay caps what one misbehaving client can make it send (128 KiB per second per connection) and how many can
-  connect (200), so a stranger cannot run up a large bill quickly, but no setting here makes the cost zero. A budget
-  alert (below) tells you; it does not stop anything.
+**How it is billed.** Google: "A Cloud Run instance that has any open WebSocket connection is considered active, so
+CPU is allocated and the service is billed as instance-based billing." Instance-based billing charges "for the entire
+lifecycle of each instance, even when there are no incoming requests", and an idle instance is shut down within
+15 minutes. So the relay costs money while anyone is connected, plus up to about 15 minutes after the last player
+leaves (that tail is our reading of the two quotes: **unverified** on a real bill), and nothing while it is shut down
+(`--min-instances 0`).
+
+| Item | Free each month (whole billing account) | Then, in a Tier 1 region such as `us-central1` |
+|---|---|---|
+| CPU | 240,000 vCPU-seconds: **about 66 hours** of the relay running with 1 vCPU | $0.000018 per vCPU-second: $0.065 an hour |
+| Memory | 450,000 GiB-seconds: 500 hours at 256 MiB | $0.000002 per GiB-second: $0.002 an hour at 256 MiB |
+| Outbound data (Premium Tier) | 1 GiB to North America | $0.12 per GiB to North America or Europe (1 GiB to 1 TiB); the dearest destination on the same table is $0.23 (China) |
+
+**Honest play** (measured with QA's two-game probe at 60 fps, protocol 4): the relay sends a pair about 5.8 KB a
+second of messages, about 8.7 KB with the network's own headers. **1 GiB is about 34 hours of two people playing**;
+an hour of one pair costs about $0.065 of CPU and $0.004 of data once past the free allowance.
+
+**The worst case, and why it is bounded.** The relay has one budget for everything it sends, all players together:
+`RELAY_EGRESS_BYTES_PER_SECOND`, by default 256 KiB a second, plus a one-off burst of 2 MiB. It counts 80 bytes of
+network headers with every frame, so the budget covers what goes on the wire. When it is spent it drops game
+messages (states come again 20 times a second, and the game resends what must arrive), and it does not even answer
+new connections; it never closes an honest player for it. Ten pairs of honest play use about 90 KB a second, under a
+third of the budget. So whatever anyone does, the relay sends at most:
+
+| | Per hour | Per day |
+|---|---|---|
+| Bytes (256 KiB/s x 3,600 s + 2 MiB; x 86,400 s per day) | 0.88 GiB | 21.1 GiB |
+| Data at $0.12/GiB (North America) | $0.11 | $2.53 |
+| Data at $0.23/GiB (dearest destination) | $0.20 | $4.85 |
+| The instance running all the time (1 vCPU, 256 MiB) | $0.067 | $1.60 |
+| **Total, before the free allowance** | **$0.17 to $0.27** | **$4.13 to $6.45** |
+
+This is the most someone who sets out to cost you money can do, faking the page's origin with a script, for as long
+as the relay is up: about $6.45 a day, about $194 in a 30-day month at the dearest data price. The relay prints these
+numbers in its log when it starts. A budget alert (below) only sends you an email; it does not stop anything.
+**Deleting the service (below) stops it.** Lower `RELAY_EGRESS_BYTES_PER_SECOND` to lower the worst case (honest
+play needs about 9 KB a second per pair). Not counted by the relay, because Google's front end sends them before the
+relay sees a connection: the TLS handshake of each connection attempt (a few KB each). How Google bills those is
+**unverified**.
 
 ## Steps in Cloud Shell
 
@@ -96,7 +127,7 @@ Cloud Shell is a terminal in your browser, already signed in and with `gcloud` i
      --allow-unauthenticated \
      --max-instances 1 \
      --min-instances 0 \
-     --concurrency 250 \
+     --concurrency 40 \
      --timeout 3600 \
      --cpu 1 \
      --memory 256Mi \
@@ -111,16 +142,20 @@ Cloud Shell is a terminal in your browser, already signed in and with `gcloud` i
    | `--source server/relay` | Builds the container from `server/relay/Dockerfile` with Cloud Build |
    | `--region us-central1` | Iowa: North America, Tier 1 (cheapest) prices. `us-east1`, `us-west1` are also Tier 1 |
    | `--allow-unauthenticated` | Anyone's browser may connect (the game has no sign-in); the relay checks the page's origin itself |
-   | `--max-instances 1` | **Required.** Rooms live in one instance's memory, so both players must reach the same one. Cloud Run's session affinity is only best effort |
+   | `--max-instances 1` | **Required.** Rooms live in one instance's memory, so both players must reach the same one; Cloud Run's session affinity is only best effort. Google says the limit "can be exceeded under normal operation a few times per week" for a short while (a replacement instance). A player who reconnects then may land on the other instance, in an empty room of the same code: both see "The other player left". The game heals it by itself: alone in a room it shared, it reconnects after 15 s (then 30 s, 60 s...), and the two games know each other again by a token in their handshake |
    | `--min-instances 0` | Nothing runs, and nothing is billed, while nobody plays |
-   | `--concurrency 250` | One WebSocket is one request; above the relay's own cap of 200, so the relay refuses with a clear reason first. (Cloud Run allows up to 1,000) |
+   | `--concurrency 40` | One WebSocket is one request; above the relay's own cap of 20 connections, so the relay refuses with a clear reason first. (Cloud Run allows up to 1,000) |
    | `--timeout 3600` | Cloud Run cuts every WebSocket at this request timeout: 60 minutes, the most it allows (the default is 5). The game reconnects by itself and carries on |
    | `--cpu 1` | Below 1 vCPU Cloud Run forces one request at a time, which would allow one player |
    | `--memory 256Mi`, `--execution-environment gen1` | The smallest that works: first generation allows 128 MiB and up, second generation needs 512 MiB. The relay uses far less |
    | `--set-env-vars '^@^RELAY_ORIGINS=...'` | The web pages allowed to use the relay. The `^@^` at the start tells gcloud the list's separator is `@`, so the commas stay inside the value (`gcloud topic escaping`). These two are also the relay's defaults; add your own pages here |
 
-   Other settings the relay reads (all optional): `RELAY_MAX_PLAYERS` (2 to 8, default 2), `RELAY_MAX_ROOMS`,
-   `RELAY_MAX_CONNECTIONS`, and the rest listed in `server/relay/README.md`.
+   Other settings the relay reads (all optional, listed in `server/relay/README.md`): `RELAY_MAX_ROOMS` (default 10)
+   and `RELAY_MAX_CONNECTIONS` (default 20; keep `--concurrency` above it), `RELAY_EGRESS_BYTES_PER_SECOND` (the
+   budget above), `RELAY_MAX_CONNECTIONS_PER_ADDRESS` (default 4), `RELAY_MAX_PLAYERS` (2 to 8, default 2). After the
+   first games, look at the log's `relay counts` line: if `addresses` stays at 1 while several people play, Cloud Run
+   is not passing the players' addresses the way the relay expects (**unverified** for a plain `run.app` address);
+   then set `RELAY_MAX_CONNECTIONS_PER_ADDRESS=20` so the per-address cap cannot get in the way.
 9. When it finishes, gcloud prints the **Service URL**, like `https://lighten-up-relay-abc123-uc.a.run.app`. You can
    read it again any time:
 
@@ -159,9 +194,23 @@ server. Still trying…". Two windows on one computer still work with `&local=1`
 
 ## Limits of this setup
 
-- One instance means at most `RELAY_MAX_CONNECTIONS` (200) players at once, 100 rooms. Going beyond needs the
-  instances to share rooms, for example through Redis publish and subscribe on Memorystore, as Google's WebSocket page
-  describes: a second paid service and more code.
+- One instance means at most `RELAY_MAX_CONNECTIONS` (20) players at once, 10 rooms (the defaults for a hobby relay;
+  the owner may raise them, and the worst case above does not change, because the budget is relay-wide). Going beyond
+  one instance needs the instances to share rooms, for example through Redis publish and subscribe on Memorystore, as
+  Google's WebSocket page describes: a second paid service and more code.
 - Each WebSocket is cut after 60 minutes; the game reconnects to the same room as the same player within about a
   second, so a long climb carries on (the status line may say "Connection lost. Reconnecting…" for a moment).
-- A new deploy or Cloud Run moving the instance ends every room; both games reconnect and carry on the same way.
+- A new deploy, or Cloud Run moving the instance, ends every room; both games reconnect under new ids and know each
+  other again by the token in their handshake, so they carry on as the same two players.
+- If the host reloads its page or reopens its link, the guest finds it again by itself (the host's address keeps the
+  room and the climb). A guest whose link names a room nobody hosts is told so.
+
+## What is still unverified
+
+- Every step on a real Google Cloud account (no deploy was made while writing this).
+- How a WebSocket service is billed in practice (instance-based, as Google's WebSocket page says) and the idle tail.
+- Whether Cloud Run's own `run.app` front end appends the caller's address to `X-Forwarded-For` the way Google's load
+  balancers do (the relay reads the last entry; check the `addresses` count as above).
+- The billing menu names, the `--format` value in step 6, the log exclusion step, spend-cap budgets for Cloud Run,
+  what Cloud Run's request log records for a WebSocket upgrade, and how the TLS handshakes of refused connections are
+  billed.
