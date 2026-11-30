@@ -55,8 +55,10 @@ export interface RelayConfig {
 
 /** Bytes the network adds to each frame the relay sends (WebSocket header, TLS record, TCP/IP), counted in the budget. */
 export const WIRE_OVERHEAD_BYTES = 80;
-/** Bytes counted for each answer to an upgrade request (the 101, 403, 404 or 503 response and its headers). */
+/** Bytes counted for each answer to an upgrade request (the 101, 403, 404, 429 or 503 response and its headers). */
 export const UPGRADE_ANSWER_BYTES = 300;
+/** Bytes counted for each plain HTTP answer (`/health` or a 404, headers included; a real one is about 130). */
+export const HTTP_ANSWER_BYTES = 300;
 
 /** The deployed game's pages: the Vercel preview of the game-only branch and the owner's domain. */
 export const DEFAULT_ORIGINS = ['https://lighten-up-git-game-only-srishan.vercel.app', 'https://lightenup.srishan.work'];

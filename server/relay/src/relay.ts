@@ -18,10 +18,10 @@
  * players, connections, distinct addresses, dropped messages) and the worst case at start, never a message, a room
  * code, an id or an address.
  */
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { UPGRADE_ANSWER_BYTES, WIRE_OVERHEAD_BYTES, worstCase, type RelayConfig } from './config.ts';
+import { HTTP_ANSWER_BYTES, UPGRADE_ANSWER_BYTES, WIRE_OVERHEAD_BYTES, worstCase, type RelayConfig } from './config.ts';
 import { originAllowed } from './origin.ts';
 import { createRooms, type Connection } from './rooms.ts';
 import { createTokenBucket, type TokenBucket } from './token-bucket.ts';
@@ -31,6 +31,10 @@ import { CLOSE, ROOM_CODE, isJsonObject, parseHello } from './wire.ts';
 const MAX_BUFFERED_BYTES = 256 * 1024;
 /** How long shutdown waits for connections to close politely before cutting them (ms). Cloud Run allows 10 s. */
 const SHUTDOWN_GRACE_MS = 3000;
+/** Plain HTTP: the largest request headers accepted (bytes), and how long a request may take to arrive (ms). */
+const MAX_HEADER_BYTES = 8 * 1024;
+const HEADERS_TIMEOUT_MS = 5000;
+const REQUEST_TIMEOUT_MS = 10_000;
 /** A connection the relay closed is cut this long after (ms) if it has not finished closing. */
 export const CLOSE_GRACE_MS = 1000;
 
@@ -98,11 +102,32 @@ export function startRelay(config: RelayConfig, port: number, log: Log = console
     socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   };
 
-  const server: Server = createServer((request, response) => {
+  /**
+   * Plain HTTP (anything that is not a WebSocket upgrade): `/health` answers `ok`, anything else 404. Every answer is
+   * taken from the outbound budget before a byte is written; with the budget spent the socket is destroyed with no
+   * answer. One request per connection (`Connection: close`), so nothing can be pipelined or kept alive.
+   */
+  const answer = (request: IncomingMessage, response: ServerResponse): void => {
+    if (!egress.take(HTTP_ANSWER_BYTES, now())) { stats.unanswered++; request.socket.destroy(); return; }
+    stats.egressBytes += HTTP_ANSWER_BYTES;
     // A plain health path for people and uptime checks (not ending in "z": Cloud Run reserves some such paths).
-    if (request.method === 'GET' && request.url === '/health') { response.writeHead(200, { 'content-type': 'text/plain' }).end('ok'); return; }
-    response.writeHead(404, { 'content-type': 'text/plain' }).end('not found');
-  });
+    const health = request.method === 'GET' && request.url === '/health';
+    const body = health ? 'ok' : 'not found';
+    response.writeHead(health ? 200 : 404, { 'content-type': 'text/plain', 'content-length': String(body.length), connection: 'close' });
+    response.end(body);
+  };
+  // Small headers, short timeouts: a slow or oversized request is dropped (through 'clientError', below).
+  const server: Server = createServer({ maxHeaderSize: MAX_HEADER_BYTES }, answer);
+  server.headersTimeout = HEADERS_TIMEOUT_MS;
+  server.requestTimeout = REQUEST_TIMEOUT_MS;
+  server.keepAliveTimeout = 1;
+  // Every path where Node would write on its own is taken over, so nothing leaves outside the budget: a malformed
+  // request, too-large headers or a timeout (Node would answer 400, 431 or 408) is destroyed with no answer; an
+  // `Expect` header (Node would answer 100 Continue or 417) is answered like any request; CONNECT is dropped.
+  server.on('clientError', (_error, socket) => socket.destroy());
+  server.on('checkContinue', answer);
+  server.on('checkExpectation', answer);
+  server.on('connect', (_request: IncomingMessage, socket: Duplex) => socket.destroy());
 
   server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     socket.on('error', () => socket.destroy());
