@@ -133,19 +133,22 @@ describe('hold 3: a rider and its carrier never knock each other', () => {
   });
 });
 
+/** Every field required, at every depth (a nested optional object must have a sample with its numbers too). */
+type DeepRequired<T> = T extends readonly (infer U)[] ? DeepRequired<U>[] : T extends object ? { [K in keyof T]-?: DeepRequired<T[K]> } : T;
+
 describe('hold 4: every received number is bounded', () => {
   /** Built inside each test, so a game without the table fails test by test. */
   const table = () => messageLimits(G);
-  // Samples are typed so that a new message type, a new event kind or a new field (optional ones too, through
-  // `Required`) without a sample here does not compile: `npm run check` fails until it has one, and a sample with a
+  // Samples are typed so that a new message type, a new event kind or a new field (optional ones too, at any depth,
+  // through `DeepRequired`) without a sample here does not compile: `npm run check` fails until it has one, and a sample with a
   // number that has no row in the table fails the test below. A new field cannot skip the check by being forgotten.
-  const BODY: Required<BodyState> = { x: 300, y: 400, vx: 10, vy: -20, grounded: true, platformId: 'p', charging: false, charge01: 0.5, aim: 1, fuel01: 0.5,
+  const BODY: DeepRequired<BodyState> = { x: 300, y: 400, vx: 10, vy: -20, grounded: true, platformId: 'p', charging: false, charge01: 0.5, aim: 1, fuel01: 0.5,
     out: false, candleSeed: 7, rideOffsetX: 3, run: 2 };
-  const LOOK: Required<CandleLook> = { candleSeed: 1 };
-  const WORLD: Required<WorldOptions> = { seed: 1, walls: true };
-  const WAX_ITEM: Required<WorldSync['wax'][number]> = { id: 'e1:wax-p0', atMs: 3 };
-  const CRUMBLE_ITEM: Required<WorldSync['crumble'][number]> = { id: 'c', startedMs: 3 };
-  const EVENTS: { [K in NetEvent['kind']]: Extract<NetEvent, { kind: K }> } = {
+  const LOOK: DeepRequired<CandleLook> = { candleSeed: 1 };
+  const WORLD: DeepRequired<WorldOptions> = { seed: 1, walls: true };
+  const WAX_ITEM: DeepRequired<WorldSync['wax'][number]> = { id: 'e1:wax-p0', atMs: 3 };
+  const CRUMBLE_ITEM: DeepRequired<WorldSync['crumble'][number]> = { id: 'c', startedMs: 3 };
+  const EVENTS: { [K in NetEvent['kind']]: DeepRequired<Extract<NetEvent, { kind: K }>> } = {
     shove: { kind: 'shove', dir: 1 },
     knock: { kind: 'knock', dvx: 1, dvy: 1 },
     crumble: { kind: 'crumble', ledgeId: 'c' },
@@ -153,7 +156,7 @@ describe('hold 4: every received number is bounded', () => {
     run_reset: { kind: 'run_reset', run: 1 },
     sync: { kind: 'sync', run: 1, wax: [WAX_ITEM], crumble: [CRUMBLE_ITEM] },
   };
-  const OTHERS: { [K in Exclude<Message['type'], 'event'>]: Extract<Message, { type: K }> } = {
+  const OTHERS: { [K in Exclude<Message['type'], 'event'>]: DeepRequired<Extract<Message, { type: K }>> } = {
     join: { type: 'join', build: 'b', look: LOOK },
     hello: { type: 'hello', build: 'b', world: WORLD, look: LOOK },
     welcome: { type: 'welcome', look: LOOK },
