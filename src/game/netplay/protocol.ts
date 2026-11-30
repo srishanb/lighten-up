@@ -20,8 +20,9 @@ import type { GameConfig } from '../../shared/contracts/config';
  * Bump when a message changes shape or meaning. Two games with different versions do not play together.
  * 2: bounded fields, the `sync` event, handshake resends, a knock stamped with its contact time.
  * 3: phase B (the relay): a sender is who the relay says, a hello is ignored past the handshake, states are rounded.
+ * 4: a player token in `join` and `hello` (the two games know each other again after the relay gives new ids).
  */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 export type Role = 'host' | 'guest';
 
@@ -83,8 +84,9 @@ export type NetEvent =
 export type RefuseReason = 'version' | 'full' | 'timeout';
 
 export type Message =
-  | { type: 'join'; build: string; look: CandleLook }
-  | { type: 'hello'; build: string; world: WorldOptions; look: CandleLook }
+  /** `token`: this page's random player token, so the other game can tell the same player under a new relay id. */
+  | { type: 'join'; build: string; look: CandleLook; token?: string }
+  | { type: 'hello'; build: string; world: WorldOptions; look: CandleLook; token?: string }
   | { type: 'welcome'; look: CandleLook }
   | { type: 'refuse'; reason: 'version' | 'full' }
   | { type: 'ping'; t0: number }
@@ -271,13 +273,20 @@ function netEvent(r: Reader, value: unknown): NetEvent | null {
   }
 }
 
+/** A player token: 8 to 32 lowercase letters and digits; '' when absent; null (drop the message) when malformed. */
+const TOKEN = /^[a-z0-9]{8,32}$/;
+const token = (value: unknown): string | null => (value === undefined ? '' : typeof value === 'string' && TOKEN.test(value) ? value : null);
+
 function message(r: Reader, value: unknown): Message | null {
   if (!isObject(value)) return null;
   switch (value.type) {
-    case 'join': { const l = look(r, value.look, 'join.look.candleSeed'); return str(value.build) && l ? { type: 'join', build: value.build, look: l } : null; }
+    case 'join': {
+      const l = look(r, value.look, 'join.look.candleSeed'), t = token(value.token);
+      return str(value.build) && l && t !== null ? { type: 'join', build: value.build, look: l, ...(t ? { token: t } : {}) } : null;
+    }
     case 'hello': {
-      const l = look(r, value.look, 'hello.look.candleSeed'), w = world(r, value.world);
-      return str(value.build) && l && w ? { type: 'hello', build: value.build, world: w, look: l } : null;
+      const l = look(r, value.look, 'hello.look.candleSeed'), w = world(r, value.world), t = token(value.token);
+      return str(value.build) && l && w && t !== null ? { type: 'hello', build: value.build, world: w, look: l, ...(t ? { token: t } : {}) } : null;
     }
     case 'welcome': { const l = look(r, value.look, 'welcome.look.candleSeed'); return l ? { type: 'welcome', look: l } : null; }
     case 'refuse': return value.reason === 'version' || value.reason === 'full' ? { type: 'refuse', reason: value.reason } : null;

@@ -88,6 +88,13 @@ export interface NetplayConfig {
   unreachableAfterMs: number;
   /** A full room or a busy relay is asked again this often (ms). */
   fullRetryMs: number;
+  /**
+   * Alone this long (ms) in a relay room this game shared before, it reconnects (then twice as long each time): Cloud
+   * Run may briefly run two instances, and the two players may have landed in different rooms of the same code.
+   */
+  aloneReconnectMs: number;
+  /** A guest that has heard no host this long (ms) says nobody seems to host the room (the relay says so at once). */
+  noHostAfterMs: number;
 }
 
 export const NETPLAY_CONFIG: NetplayConfig = {
@@ -122,4 +129,6 @@ export const NETPLAY_CONFIG: NetplayConfig = {
   reconnectMaxMs: 8000,
   unreachableAfterMs: 8000,
   fullRetryMs: 3000,
+  aloneReconnectMs: 15_000,
+  noHostAfterMs: 6000,
 };

@@ -26,6 +26,7 @@ function createRoom(stamp: boolean) {
       state: () => 'open',
       trouble: () => null,
       selfId: () => (stamp ? id : null),
+      others: () => null,
       close() { inboxes.delete(id); },
     };
   };

@@ -85,6 +85,7 @@ export function createMemoryLink(now: () => number, conditions: Partial<LinkCond
       state: (): TransportState => (open[self] ? 'open' : 'closed'),
       trouble: () => null,
       selfId: () => (stamp ? stamp[self] : null),
+      others: () => null,
       close() { open[self] = false; queues[self] = []; },
     };
   };

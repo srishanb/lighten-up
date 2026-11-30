@@ -64,3 +64,16 @@ export function readNetplaySwitch(search: string, options: Partial<SwitchOptions
   else if (override && address === override) join.set('relay', override);
   return { role: mode === 'host' ? 'host' : 'guest', room, via, relayUrl: via === 'relay' ? address : null, joinUrl: `${pageUrl}?${join.toString()}`, roomMade };
 }
+
+/**
+ * Why a two-player link cannot be used, or null: `?mp=join` with no room, or a room code that is not valid. Without
+ * `mp` (solo play) or with a usable link this is null. The game then plays alone and the status line says why.
+ */
+export function netplaySwitchProblem(search: string): 'missing-room' | 'bad-room' | null {
+  const query = new URLSearchParams(search);
+  const mode = query.get('mp');
+  if (mode !== 'host' && mode !== 'join') return null;
+  const room = query.get('room');
+  if (room === null) return mode === 'join' ? 'missing-room' : null;
+  return isRoomName(room) ? null : 'bad-room';
+}

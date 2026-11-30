@@ -157,8 +157,8 @@ describe('hold 4: every received number is bounded', () => {
     sync: { kind: 'sync', run: 1, wax: [WAX_ITEM], crumble: [CRUMBLE_ITEM] },
   };
   const OTHERS: { [K in Exclude<Message['type'], 'event'>]: DeepRequired<Extract<Message, { type: K }>> } = {
-    join: { type: 'join', build: 'b', look: LOOK },
-    hello: { type: 'hello', build: 'b', world: WORLD, look: LOOK },
+    join: { type: 'join', build: 'b', look: LOOK, token: 'tok12345' },
+    hello: { type: 'hello', build: 'b', world: WORLD, look: LOOK, token: 'tok12345' },
     welcome: { type: 'welcome', look: LOOK },
     refuse: { type: 'refuse', reason: 'full' },
     ping: { type: 'ping', t0: 1 },

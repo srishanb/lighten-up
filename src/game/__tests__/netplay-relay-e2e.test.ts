@@ -50,7 +50,7 @@ interface RelayProcess { port: number; child: ChildProcess; stop(): Promise<void
 
 function startRelay(port: number, env: Record<string, string> = {}): Promise<RelayProcess> {
   const child = spawn(process.execPath, ['src/main.ts'], {
-    cwd: RELAY_DIR, env: { ...process.env, PORT: String(port), RELAY_ALLOW_NO_ORIGIN: '1', ...env }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: RELAY_DIR, env: { ...process.env, PORT: String(port), RELAY_ALLOW_NO_ORIGIN: '1', RELAY_MAX_CONNECTIONS_PER_ADDRESS: '100', ...env }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   return new Promise((resolve, reject) => {
     let out = '';
@@ -69,7 +69,7 @@ function mutable(inner: Transport): Transport & { mute(on: boolean): void } {
   return {
     send(data, options) { if (!muted) inner.send(data, options); },
     receive() { const got = inner.receive(); return muted ? [] : got; },
-    state: () => inner.state(), trouble: () => inner.trouble(), selfId: () => inner.selfId(), close: () => inner.close(),
+    state: () => inner.state(), trouble: () => inner.trouble(), selfId: () => inner.selfId(), others: () => inner.others(), close: () => inner.close(),
     mute(on) { muted = on; },
   };
 }
@@ -221,9 +221,13 @@ describe.skipIf(!ready).concurrent('two games through the real relay', () => {
     sim.host.client.session.close(); sim.guest.client.session.close();
   }, 15_000);
 
-  it('a relay restart mid-session: both reconnect with the same ids and carry on', async () => {
+  it('a relay restart mid-session: both reconnect under new ids, know each other by their tokens and carry on', async () => {
     const { sim, host, guest } = await pairOn(restartRelay.port);
     const ids = [host.selfId(), guest.selfId()];
+    // A drop the host took before the restart stays taken on the guest side afterwards (the same player, not a new one).
+    sim.host.client.waxTaken('e2:wax-p1');
+    await run(sim, 400);
+    expect(sim.guest.hidden.has('e2:wax-p1')).toBe(true);
     const port = restartRelay.port;
     let sawReconnecting = false;
     await restartRelay.stop();
@@ -233,12 +237,17 @@ describe.skipIf(!ready).concurrent('two games through the real relay', () => {
     const back = await runUntil(sim, () => host.state() === 'open' && guest.state() === 'open', 10_000);
     expect(back).toBe(true);
     expect(sawReconnecting).toBe(true);
-    expect([host.selfId(), guest.selfId()]).toEqual(ids);
+    // The new relay knows no seat: new ids. The games find each other again by the tokens in their handshake.
+    expect(host.selfId()).not.toBe(ids[0]);
+    expect(guest.selfId()).not.toBe(ids[1]);
     const carriedOn = await runUntil(sim, () => sim.host.client.session.status() === 'connected' && sim.guest.client.session.status() === 'connected'
       && sim.guest.client.session.stats().receivedStates > statesBefore + 10, 6000);
     expect(carriedOn).toBe(true);
     const shown = sim.guest.client.session.remote(sim.guest.client.session.nowMs())!;
     expect(Math.abs(shown.body.x - sim.host.state.x)).toBeLessThan(2);
+    expect(sim.host.client.session.peerId()).toBe(guest.selfId());
+    expect(sim.guest.client.session.peerId()).toBe(host.selfId());
+    expect(sim.guest.hidden.has('e2:wax-p1')).toBe(true);
     sim.host.client.session.close(); sim.guest.client.session.close();
   }, 25_000);
 });
