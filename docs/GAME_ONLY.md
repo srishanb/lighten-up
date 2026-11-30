@@ -45,7 +45,7 @@ The menu has **Today's climb** (the same ledges for everyone on the same day, fr
 | `?fuel=0.05` | Development builds only: the first run starts nearly out of fuel, to look at the flame going out |
 | `?shaken=0.9` | Development builds only: the first run starts with a shaken candle, to look at the forest turning |
 | `?walls=1` | Prototype, **in production builds too**: wall slide and wall jump pieces from chunk 1 (Decision D-37). Never saves a best height |
-| `?mp=host&room=NAME`, `?mp=join&room=NAME` | Two players, phase A, **in production builds too**: two windows of one browser climb the same forest together (Decision D-38, below). Never saves a best height |
+| `?mp=host`, `?mp=join&room=CODE` (`&local=1`) | Two players, **in production builds too** (Decision D-38, D-38b, below): two laptops through our relay once it is deployed, or two windows of one browser with `&local=1` (and until then). Never saves a best height |
 
 Dev pages for looking at the candle: `/src/game/__tests__/candle-faces.html` (every mood on the hero) and
 `/src/game/__tests__/candle-close-up.html` (every mood in the portrait close-up).
@@ -200,19 +200,34 @@ cuts into. Walls stay inside their chunk. The chunk map tool shows them with `--
 ledges). The numbers to tune by feel are in `game.config.ts` `wallMoves` (rules) and `endless-pieces.config.ts`
 `walls`, `wallKick`, `chimney` (pieces); each has a comment saying what it changes in the hand.
 
-## Two players (Decision D-38, phase A behind `?mp=`)
+## Two players (Decision D-38, behind `?mp=`; phase B: two laptops, D-38b)
 
 Two people climb the same generated forest at the same time. Each sees their own candle in the middle of their own
 screen, as in solo play, and the other player's candle where it really is, drawn from its own seed so the two never
 look alike. When the other candle is off screen, a small arrow at the edge of the screen points to it. Solo play
 does not change at all: with the switch off, every chunk and every step are what they were (a test pins it).
 
-**Phase A uses no network.** The two players are two windows (or tabs) of one browser on one machine, joined
-through the browser's `BroadcastChannel`. Open the first with `?mp=host&room=NAME` (add `&seed=1234` for a
-particular climb, `&walls=1` for the wall prototype) and the second with `?mp=join&room=NAME`, same name. The room
-name is letters, digits, `-` and `_`. A short line at the top of the screen says when the game is waiting for the
-other player, when they arrive, and when they leave. Phase B (later, after the owner chooses how two laptops find
-each other) puts a real connection behind the same code.
+**Two laptops (phase B).** One player opens the game with `?mp=host` (add `&seed=1234` for a particular climb,
+`&walls=1` for the wall prototype). The game makes a six-character **room code** (letters and digits with no vowels
+and no look-alikes, so it never spells a word) and, while it waits, the line at the top of the screen shows the code
+and the **link to send** to the other player, with a Copy link button. The other player opens that link
+(`?mp=join&room=CODE`). Both games connect to **our relay**: a small program on Google Cloud Run
+(`server/relay/`, how to deploy it in [RELAY_DEPLOY.md](RELAY_DEPLOY.md)) that hands each message from one player to
+the other in the same room. It keeps nothing once the room empties and logs only counts. It also says who sent each
+message, from the connection itself, so nobody else can speak as one of the two players. A third player who opens
+the link is told the room already has two players.
+
+**When the connection drops** (Wi-Fi changes, the laptop sleeps, Cloud Run cuts every connection after 60 minutes, or
+the relay restarts), the line says "Connection lost. Reconnecting…" and the game tries again by itself, waiting a
+little longer each time (half a second, then up to 8 s). It comes back as the same player in the same room, so the
+other game simply sees its candle again ("The other player is back."), with the wax taken and the crumbling ledges
+agreed again. If the relay cannot be reached at all, the line says so and keeps trying.
+
+**Solo play never touches the network**: without `?mp=` no connection of any kind is made (a test pins it, and the
+network log of a solo page shows only the page's own files). The relay's address is `relayUrl` in
+`src/config/netplay.config.ts`, empty until the owner deploys it; until then, and with `&local=1`, `?mp=` uses the
+browser's `BroadcastChannel` as in phase A: two windows (or tabs) of one browser on one machine, no network. In
+development builds `&relay=ws://localhost:3035` points at a relay on your own machine (`server/relay/README.md`).
 
 The candles are solid to each other. In plain words:
 
@@ -260,8 +275,10 @@ every list it can fill (taken drops, crumbling ledges, unread messages) has a ca
 cannot freeze the game or grow its memory; it can slow the game while the flood lasts. A two-player run never saves a best height (a head is
 a step up). The connection's numbers are in `src/config/netplay.config.ts`.
 
-What phase A does not do: connect two laptops (no network at all), a lobby or room code screen (it starts from the
-link), let a reloaded host be rejoined by itself (the guest carries on alone and must reload to join the new host),
+What it does not do yet: a lobby screen (it starts from the link), let a reloaded host be rejoined by itself (the guest
+carries on alone and must reload to join the new host), run in the desktop app (its request filter blocks every
+address but its own; it would need the relay's address allowed), more than one relay instance (one instance holds at
+most 200 players),
 more than two players, light from the other candle's flame at night (its candle is drawn above the
 darkness, but it casts no light), or a check of the feel with two real people.
 
