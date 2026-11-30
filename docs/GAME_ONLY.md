@@ -217,8 +217,9 @@ the other in the same room. It keeps nothing once the room empties and logs only
 message, from the connection itself, so nobody else can speak as one of the two players. A third player who opens
 the link is told the room already has two players. A guest whose link names a room nobody hosts (a wrong or old code)
 is told "No one is hosting this room yet"; a two-player link with no valid room code plays alone and says why. The
-relay is a hobby relay: ten rooms at once, and one budget for everything it sends, so its bill has a stated ceiling
-whatever anyone does (RELAY_DEPLOY.md, "What it costs").
+relay is a hobby relay: ten rooms at once, and one budget for every byte it writes, so what the relay itself sends
+has a stated ceiling whatever its clients do; Google's front end adds handshakes and some answers of its own that the
+relay cannot count (RELAY_DEPLOY.md, "What it costs").
 
 **When the connection drops** (Wi-Fi changes, the laptop sleeps, Cloud Run cuts every connection after 60 minutes, or
 the relay restarts), the line says "Connection lost. Reconnecting…" and the game tries again by itself, waiting a

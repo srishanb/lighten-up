@@ -63,7 +63,7 @@ All in `src/config.ts`; each can be set by an environment variable, and a value 
 | Rooms at once | 10 | `RELAY_MAX_ROOMS` | A hobby relay (the lead's call; the owner may raise it) |
 | Connections at once | 20 | `RELAY_MAX_CONNECTIONS` | Keep Cloud Run's `--concurrency` above this |
 | Connections per address | 4 | `RELAY_MAX_CONNECTIONS_PER_ADDRESS` | One machine cannot take every seat; two laptops behind one router fit. The address is the last `X-Forwarded-For` entry (`RELAY_CLIENT_ADDRESS=socket` for local runs) |
-| Outbound budget, all connections | 256 KiB/s, burst 2 MiB | `RELAY_EGRESS_BYTES_PER_SECOND`, `RELAY_EGRESS_BURST` | Bounds the bill whatever clients do; ten pairs of honest play use about 90 KB/s; the burst takes twenty large syncs after a restart |
+| Outbound budget, all connections | 256 KiB/s, burst 2 MiB | `RELAY_EGRESS_BYTES_PER_SECOND`, `RELAY_EGRESS_BURST` | Bounds what the relay process sends, whatever its clients do; ten pairs of honest play use about 94 KB/s; the burst takes twenty large syncs after a restart |
 | Message size | 96 KiB | `RELAY_MAX_MESSAGE_BYTES` | The game's parser accepts at most 89,406 bytes (a `sync` of 1,024 wax ids); honest ones are about 58 KB at most |
 | Frames per second | 40, burst 120 | `RELAY_MESSAGES_PER_SECOND`, `RELAY_MESSAGE_BURST` | Honest play sends about 20 (states at about 17 Hz, a ping, events, acks, pongs) |
 | Inbound bytes per second | 16 KiB, burst 192 KiB | `RELAY_BYTES_PER_SECOND`, `RELAY_BYTE_BURST` | Honest play sends about 3 KB/s; the burst takes two of the largest messages |
@@ -73,10 +73,13 @@ All in `src/config.ts`; each can be set by an environment variable, and a value 
 | Heartbeat | 20 s | `RELAY_HEARTBEAT_MS` | A connection that does not answer a ping by the next one is dropped |
 | Origins | the Vercel preview of `game-only`, `https://lightenup.srishan.work` | `RELAY_ORIGINS` (comma-separated) | Other websites cannot use the relay from their visitors' browsers |
 
-**The worst case.** Everything the relay sends goes through the outbound budget, counted with 80 bytes of network
-headers per frame; when it is spent, forwarded messages are dropped (and counted in the log) and new connections are
-not answered. So the relay sends at most 256 KiB/s x 3,600 s + 2 MiB = 0.88 GiB an hour, 21.1 GiB a day, whatever
-anyone does. With Google's prices of 30 Nov 2026 (instance-based CPU $0.000018 per vCPU-second, memory $0.000002 per
+**The worst case.** Every byte the relay process writes goes through the outbound budget, counted with 80 bytes of
+network headers per frame: game messages, its own messages, pings, upgrade answers and plain HTTP answers (one request
+per connection; malformed, oversized or slow requests are dropped with no answer). When it is spent, forwarded
+messages are dropped (and counted in the log), and new connections and requests are not answered. So the relay
+process sends at most 256 KiB/s x 3,600 s + 2 MiB = 0.88 GiB an hour, 21.1 GiB a day, whatever its clients do. That
+is not the whole bill: Google's front end sends TLS handshakes for every connection attempt and some answers of its
+own (429, 503), which the relay never sees; their billing is unverified (docs/RELAY_DEPLOY.md). With Google's prices of 30 Nov 2026 (instance-based CPU $0.000018 per vCPU-second, memory $0.000002 per
 GiB-second, Premium Tier data $0.12 per GiB to North America and up to $0.23 to the dearest destination) that is $0.17
 to $0.27 an hour and $4.13 to $6.45 a day before the free allowance (`worstCase` in `src/config.ts`; printed at start).
 

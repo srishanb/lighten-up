@@ -73,7 +73,7 @@ export const DEFAULT_CONFIG: RelayConfig = {
   messageBurst: 120, // a reconnect flushes up to 64 queued messages and resends events at once
   bytesPerSecond: 16 * 1024, // honest play: about 4 to 6 KB/s, so about 3x headroom
   byteBurst: 192 * 1024, // two copies of the largest message the parser accepts
-  egressBytesPerSecond: 256 * 1024, // ten pairs of honest play: about 110 KB/s with overhead, so over 2x headroom
+  egressBytesPerSecond: 256 * 1024, // ten pairs of honest play: about 94 KB/s with overhead (QA, measured), so over 2x headroom
   egressBurst: 2 * 1024 * 1024, // after a relay restart all twenty players resend a large sync at once
   idleMs: 5 * 60_000, // a page left in a background tab stops sending; it reconnects when it comes back
   helloTimeoutMs: 10_000,
