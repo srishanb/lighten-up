@@ -31,6 +31,7 @@ import { mountWaxBall } from './game/candle/wax-ball';
 import { mountRunCandle } from './game/candle/run-candle';
 import { createGame } from './game/index';
 import { readNetplaySwitch } from './game/netplay/switch';
+import { NETPLAY_CONFIG } from './config/netplay.config';
 import { createEventBus } from './shared/bus';
 import type { Stores } from './shared/contracts/app';
 import type { WorldViewSnapshot } from './shared/contracts/world-view';
@@ -77,6 +78,13 @@ const signal = createStillSignal(SIGNAL_CONFIG.neutralIntensity);
 
 // Endless is the default. `?seed=<number>` replays one climb; `?bot=1` (development only) lets the route bot play.
 const classic = testing || query.get('climb') === 'classic';
+const netplayChoice = readNetplaySwitch(location.search, { dev: import.meta.env.DEV, relayUrl: NETPLAY_CONFIG.relayUrl, pageUrl: location.origin + location.pathname });
+// A host's new room code goes into the address bar, so a reload keeps the same room.
+if (netplayChoice?.roomMade) {
+  const withRoom = new URLSearchParams(location.search);
+  withRoom.set('room', netplayChoice.room);
+  history.replaceState(history.state, '', `${location.pathname}?${withRoom.toString()}${location.hash}`);
+}
 const seedText = query.get('seed');
 const fixedSeed = seedText !== null && /^\d{1,10}$/.test(seedText);
 const endless = classic ? undefined : {
@@ -93,9 +101,10 @@ const endless = classic ? undefined : {
   // Prototype switch, in production builds too (the owner tries it on the preview): `?walls=1` adds wall slide and
   // wall jump pieces (Decision D-37). Such a run never saves a best height.
   walls: query.get('walls') === '1',
-  // Two-player climb, in production builds too (Decision D-38): `?mp=host&room=NAME` or `?mp=join&room=NAME`.
-  // Off unless both are given; phase A connects two windows of one browser only. Such a run never saves a best.
-  netplay: readNetplaySwitch(location.search) ?? undefined,
+  // Two-player climb, in production builds too (Decision D-38, D-38b): `?mp=host` (a room code is made) or
+  // `?mp=join&room=CODE`; through the relay once `relayUrl` is set, else two windows of one browser. Without `mp`
+  // nothing here runs and the game makes no connection. Such a run never saves a best.
+  netplay: netplayChoice ?? undefined,
 };
 
 // One candle seed for the first run: the menu emblem and the player are the same candle.
